@@ -1,6 +1,6 @@
 // Al cambiar cualquier archivo de la app, subir VERSION: así el celular recibe la actualización.
-const VERSION = 'fierro-3';
-const ARCHIVOS = ['./', 'index.html', 'styles.css', 'app.js', 'reglas.js', 'datos.js', 'manifest.webmanifest', 'iconos/icono-180.png', 'iconos/icono-192.png', 'iconos/icono-512.png'];
+const VERSION = 'fierro-13';
+const ARCHIVOS = ['./', 'index.html', 'styles.css', 'app.js', 'reglas.js', 'datos.js', 'figura.js', 'demo.js', 'fuentes/geist.woff2', 'manifest.webmanifest', 'iconos/icono-180.png', 'iconos/icono-192.png', 'iconos/icono-512.png'];
 
 self.addEventListener('install', e => e.waitUntil(
   caches.open(VERSION).then(c => c.addAll(ARCHIVOS.map(a => new Request(a, { cache: 'reload' }))))));

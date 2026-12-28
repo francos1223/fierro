@@ -44,6 +44,10 @@ const rut = { dias: [{ id: 'a' }, { id: 'b' }] };
 assert.equal(siguienteDia(rut, []), 0);
 assert.equal(siguienteDia(rut, [{ diaId: 'a' }, { diaId: 'vieja' }]), 1);
 assert.equal(siguienteDia(rut, [{ diaId: 'b' }]), 0);
+// Cada ejercicio tiene animación
+Object.assign(globalThis, { matchMedia: () => ({ matches: false }), requestAnimationFrame() {}, document: { addEventListener() {} } });
+const { TIENE, demo } = await import('../demo.js');
+for (const e of EJERCICIOS) { assert(TIENE(e.id), 'sin animación: ' + e.id); assert(!demo(e.id).includes('NaN'), 'animación rota: ' + e.id); }
 console.log(`OK: ${n} perfiles. Días pasados de tiempo: ${pasados} (peor: ${peor} min). Sin alternativa en algún caso: ${[...sinAlternativa].join(', ') || 'ninguno'}`);
 const v = armarRutina({ objetivo: 'musculo', nivel: 2, dias: 3, tiempo: 60, lugar: 'gimnasio', molestias: [], prioridad: '' });
 for (const d of v.dias) console.log(d.nombre, minutos(d.ejercicios) + ' min:', d.ejercicios.map(x => `${x.ejId} ${x.series}x${x.min}-${x.max}`).join(' | '));
