@@ -1,0 +1,358 @@
+import { EJERCICIOS, POR_ID, MUSCULOS, EQUIPOS } from './datos.js';
+import { PREGUNTAS, armarRutina, prescribir, minutos, alternativas, ultimaVez, sugerir, comparar, discos, siguienteDia, salto, fmt } from './reglas.js';
+
+const CLAVE = 'fierro.v1', $ = s => document.querySelector(s);
+const app = $('#app'), nav = $('#nav'), hoja = $('#hoja');
+const TIPOS = { completo: 'Cuerpo completo', torso: 'Torso', pierna: 'Piernas', empuje: 'Empuje', tiron: 'Tirón' };
+const PERFIL0 = { objetivo: null, nivel: null, dias: 3, tiempo: null, lugar: null, molestias: [], prioridad: '' };
+const esc = t => String(t ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const uid = () => crypto.randomUUID();
+
+// ---------- Datos ----------
+const vacio = () => ({ version: 1, perfil: null, rutina: null, sesiones: [], activa: null });
+let danado = false;
+function valido(d) {
+  const plan = i => POR_ID[i?.ejId] && [i.series, i.min, i.max, i.descanso].every(Number.isFinite);
+  const item = i => POR_ID[i?.ejId] && Array.isArray(i.series) && i.series.every(s => Number.isFinite(s.reps) && (s.kg == null || Number.isFinite(s.kg)));
+  const sesion = s => s && s.id && TIPOS[s.tipo] && Number.isFinite(s.inicio) && Array.isArray(s.items) && s.items.every(item);
+  return d && d.version === 1 && Array.isArray(d.sesiones) && d.sesiones.every(s => sesion(s) && Number.isFinite(s.fin))
+    && (!d.activa || (sesion(d.activa) && d.activa.items.every(i => plan(i.plan))))
+    && (!d.rutina || (d.perfil && Array.isArray(d.rutina.dias) && d.rutina.dias.length && Array.isArray(d.rutina.porque) && d.rutina.dias.every(x => TIPOS[x.tipo] && x.ejercicios.every(plan))))
+    && (!d.perfil || PREGUNTAS.every(q => q.varias ? Array.isArray(d.perfil[q.clave]) : q.opciones.some(o => o[0] === d.perfil[q.clave])));
+}
+function leer() {
+  const crudo = localStorage.getItem(CLAVE);
+  if (!crudo) return vacio();
+  try { const d = JSON.parse(crudo); if (valido(d)) return d; } catch { /* sigue abajo */ }
+  localStorage.setItem(CLAVE + '.danado', crudo); danado = true;
+  return vacio();
+}
+let db = leer();
+function guardar() {
+  try { localStorage.setItem(CLAVE, JSON.stringify(db)); }
+  catch { avisar('No se pudo guardar. Liberá espacio en el celular.'); }
+}
+window.addEventListener('storage', e => { if (e.key === CLAVE) { db = leer(); pintar(); } });
+
+// ---------- Utilidades ----------
+const dia = t => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
+const lunes = t => { const d = dia(t); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return d; };
+const fecha = t => new Intl.DateTimeFormat('es-AR', { weekday: 'short', day: 'numeric', month: 'short' }).format(t);
+const reloj = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const un = e => e.unidad === 'seg' ? 's' : 'rep';
+const verSerie = (s, e) => e.unidad === 'kg' ? `${fmt(s.kg)} kg × ${s.reps}` : `${s.reps} ${un(e)}`;
+const verPlan = p => `${p.series} × ${p.min} a ${p.max}${POR_ID[p.ejId].unidad === 'seg' ? ' s' : ''}`;
+const cuantas = s => { const n = s.items.reduce((m, i) => m + i.series.length, 0); return n === 1 ? '1 serie' : `${n} series`; };
+const duracion = s => Math.max(1, Math.round((s.fin - s.inicio) / 60000));
+let tAviso;
+function avisar(texto, boton) {
+  clearTimeout(tAviso);
+  $('#aviso').innerHTML = `<span>${esc(texto)}</span>${boton || ''}`;
+  if (!boton) tAviso = setTimeout(() => $('#aviso').innerHTML = '', 3500);
+}
+function abrir(html) { hoja.innerHTML = html; if (!hoja.open) hoja.showModal(); hoja.scrollTop = 0; }
+const cerrar = () => hoja.open && hoja.close();
+hoja.addEventListener('click', e => { if (e.target === hoja) cerrar(); });
+
+// ---------- Estado de pantalla ----------
+let vista = 'hoy', paso = 0, borrador = null, elegido = null, ejGrafico = null, mes = null, discoNuevo = false, campos = null;
+const enSesion = () => vista === 'sesion' && db.activa;
+
+function pintar(arriba) {
+  if (!db.rutina && !borrador) borrador = { ...PERFIL0, ...db.perfil };
+  if (vista === 'sesion' && !db.activa) vista = 'hoy';
+  const pregunta = !!borrador, sinNav = pregunta || vista === 'sesion' || vista === 'resumen';
+  app.className = sinNav ? 'sin-nav' : '';
+  app.innerHTML = pregunta ? vPregunta() : VISTAS[vista]();
+  nav.hidden = sinNav;
+  nav.innerHTML = [['hoy', 'Hoy'], ['rutina', 'Rutina'], ['progreso', 'Progreso'], ['ajustes', 'Ajustes']]
+    .map(([v, t]) => `<button data-a="ir" data-v="${v}" ${v === vista ? 'aria-current="page"' : ''}>${t}</button>`).join('');
+  if (arriba) { scrollTo(0, 0); app.focus({ preventScroll: true }); }
+  tic(); pantallaEncendida();
+}
+
+function vPregunta() {
+  const q = PREGUNTAS[paso], v = borrador[q.clave];
+  return `<div class="avance" role="img" aria-label="Pregunta ${paso + 1} de ${PREGUNTAS.length}">${PREGUNTAS.map((_, i) => `<i class="${i <= paso ? 'hecho' : ''}"></i>`).join('')}</div>
+  <h1>${q.titulo}</h1>${q.ayuda ? `<p class="suave" style="margin-top:8px">${q.ayuda}</p>` : ''}
+  <div class="opciones">${q.opciones.map(([k, t, s], i) => `<button class="opcion" data-a="responder" data-i="${i}" aria-pressed="${q.varias ? v.includes(k) : v === k}"><b>${t}</b>${s ? `<span>${s}</span>` : ''}</button>`).join('')}</div>
+  ${q.varias ? `<button class="boton principal" data-a="seguir">${v.length ? 'Seguir' : 'No me molesta nada'}</button>` : ''}
+  <div class="fila entre">${paso ? '<button class="texto" data-a="atras">Volver</button>' : '<span></span>'}${db.rutina ? '<button class="texto" data-a="cancelar">Cancelar</button>' : ''}</div>`;
+}
+
+const barraSemana = (hechas, total) => `<div class="barra" role="img" aria-label="${hechas.length} de ${total} entrenamientos esta semana"><span class="tope"></span>${hechas.map((s, i) => `<span class="disco t-${s.tipo} ${discoNuevo && i === hechas.length - 1 ? 'nuevo' : ''}"></span>`).join('')}${'<span class="disco falta"></span>'.repeat(Math.max(0, total - hechas.length))}</div>`;
+
+function vHoy() {
+  const { rutina, sesiones, activa, perfil } = db;
+  const hechas = sesiones.filter(s => s.inicio >= +lunes(Date.now()));
+  const total = perfil.dias, faltan = total - hechas.length;
+  const i = elegido ?? siguienteDia(rutina, sesiones), d = rutina.dias[i];
+  const html = `<h1>${faltan > 0 ? `${hechas.length} de ${total} esta semana` : 'Semana completa'}</h1>
+  <p class="suave">${faltan > 1 ? `Te quedan ${faltan} entrenamientos.` : faltan === 1 ? 'Te queda uno para cargar toda la barra.' : 'Cargaste toda la barra. Descansá o sumá uno más.'}</p>
+  ${barraSemana(hechas, total)}
+  ${activa ? `<section class="hoy t-${activa.tipo}"><h2>${esc(activa.nombre)}</h2><p class="suave">Entrenamiento en curso</p><button class="boton principal" style="margin-top:16px" data-a="retomar">Seguir entrenando</button></section>`
+  : `<section class="hoy t-${d.tipo}"><h2>${esc(d.nombre)}</h2><p class="suave">${minutos(d.ejercicios)} minutos, ${d.ejercicios.length} ejercicios</p>
+  <ul>${d.ejercicios.map(x => `<li>${POR_ID[x.ejId].nombre}</li>`).join('')}</ul>
+  <button class="boton principal" data-a="empezar" data-i="${i}">Empezar</button><button class="texto" data-a="otro-dia">Hacer otro día</button></section>`}
+  ${vMes()}`;
+  discoNuevo = false;
+  return html;
+}
+
+function vMes() {
+  const hoy = dia(Date.now()); mes ??= new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+  const porDia = {}; db.sesiones.forEach(s => porDia[+dia(s.inicio)] = s.tipo);
+  const n = new Date(mes.getFullYear(), mes.getMonth() + 1, 0).getDate(), hueco = (mes.getDay() + 6) % 7;
+  const titulo = new Intl.DateTimeFormat('es-AR', { month: 'long', year: 'numeric' }).format(mes);
+  const tipos = [...new Set([...db.rutina.dias.map(d => d.tipo), ...Object.values(porDia)])];
+  return `<div class="fila entre" style="margin-top:28px"><h2 style="margin:0">${titulo[0].toUpperCase() + titulo.slice(1)}</h2><span><button class="texto" data-a="mes" data-n="-1">Anterior</button> <button class="texto" data-a="mes" data-n="1" ${mes.getTime() >= +new Date(hoy.getFullYear(), hoy.getMonth(), 1) ? 'hidden' : ''}>Siguiente</button></span></div>
+  <div class="mes">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<span class="cab" aria-hidden="true">${x}</span>`).join('')}${'<span></span>'.repeat(hueco)}${Array.from({ length: n }, (_, k) => {
+    const f = +new Date(mes.getFullYear(), mes.getMonth(), k + 1), t = porDia[f];
+    return `<span class="${t ? `hecho t-${t}` : ''} ${f === +hoy ? 'es-hoy' : ''}" ${t ? `aria-label="${k + 1}, ${TIPOS[t]}"` : ''}>${k + 1}</span>`;
+  }).join('')}</div><p class="clave chico suave">${tipos.map(t => `<span class="t-${t}"><i></i>${TIPOS[t]}</span>`).join('')}</p>`;
+}
+
+function vRutina() {
+  const r = db.rutina;
+  return `<h1>Tu rutina</h1><p class="suave">Tocá un ejercicio para ver cómo se hace o cambiarlo.</p>
+  <div style="margin-top:20px">${r.dias.map((d, i) => `<details ${i === (elegido ?? siguienteDia(r, db.sesiones)) ? 'open' : ''}><summary class="t-${d.tipo}"><i></i>${esc(d.nombre)}<span class="suave chico" style="font-weight:400">${minutos(d.ejercicios)} min</span></summary><ul class="lista">${d.ejercicios.map((x, k) => `<li><button class="renglon" data-a="ficha" data-e="${x.ejId}" data-d="${i}" data-k="${k}"><span class="crece">${POR_ID[x.ejId].nombre}</span><span class="suave num">${verPlan(x)}</span></button></li>`).join('')}</ul></details>`).join('')}</div>
+  <h2>Por qué esta rutina</h2><ul class="porque suave">${r.porque.map(p => `<li>${esc(p)}</li>`).join('')}</ul>
+  <div class="pila" style="margin-top:24px"><button class="boton" data-a="rehacer">Cambiar mis respuestas</button><button class="boton" data-a="biblioteca">Ver todos los ejercicios</button></div>`;
+}
+
+function vProgreso() {
+  const ss = db.sesiones;
+  if (!ss.length) return `<h1>Progreso</h1><p class="suave" style="margin:8px 0 24px">Cuando termines tu primer entrenamiento, vas a ver acá el historial y cómo suben tus pesos.</p><button class="boton principal" data-a="ir" data-v="hoy">Ver el entrenamiento de hoy</button>`;
+  const hechos = [...new Set([...ss].reverse().flatMap(s => s.items.filter(i => i.series.length).map(i => i.ejId)))];
+  if (!hechos.includes(ejGrafico)) ejGrafico = hechos[0];
+  return `<h1>Progreso</h1><h2 style="margin-top:20px"><label for="ej">Mejor serie por entrenamiento</label></h2>
+  <select id="ej" data-c="grafico">${hechos.map(id => `<option value="${id}" ${id === ejGrafico ? 'selected' : ''}>${POR_ID[id].nombre}</option>`).join('')}</select>${grafico(ejGrafico)}
+  <h2>Entrenamientos</h2><ul class="lista">${[...ss].reverse().map(s => `<li><button class="renglon t-${s.tipo}" data-a="ver-sesion" data-id="${esc(s.id)}"><span class="marca"></span><span class="crece">${esc(s.nombre)}<br><span class="suave chico">${fecha(s.inicio)}</span></span><span class="suave chico">${cuantas(s)}, ${duracion(s)} min</span></button></li>`).join('')}</ul>`;
+}
+
+function grafico(id) {
+  const e = POR_ID[id], kg = e.unidad === 'kg', u = kg ? 'kg' : un(e);
+  const pts = db.sesiones.flatMap(s => { const i = s.items.find(x => x.ejId === id && x.series.length); return i ? [{ t: s.inicio, v: Math.max(...i.series.map(x => kg ? x.kg : x.reps)) }] : []; }).slice(-12);
+  if (pts.length < 2) return `<p class="pista">Tu marca: <b>${fmt(pts[0].v)} ${u}</b>. Con otro entrenamiento de este ejercicio aparece el gráfico.</p>`;
+  const W = 340, H = 180, a = Math.min(...pts.map(p => p.v)), b = Math.max(...pts.map(p => p.v)), r = b - a || 1;
+  const x = i => 24 + i * (W - 60) / (pts.length - 1), y = v => 140 - (v - a) / r * 100, f = pts.at(-1), dif = f.v - pts[0].v;
+  const corta = t => new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'numeric' }).format(t);
+  return `<svg class="grafico" viewBox="0 0 ${W} ${H}" role="img" aria-label="${e.nombre}: de ${fmt(pts[0].v)} a ${fmt(f.v)} ${u} en ${pts.length} entrenamientos">
+  <line x1="16" x2="${W - 16}" y1="152" y2="152" stroke="#46596e"/><polyline points="${pts.map((p, i) => `${x(i)},${y(p.v)}`).join(' ')}" fill="none" stroke="#ffc933" stroke-width="3" stroke-linejoin="round"/>
+  ${pts.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.v)}" r="5" fill="#ffc933"><title>${corta(p.t)}: ${fmt(p.v)} ${u}</title></circle>`).join('')}
+  <text class="valor" x="16" y="${y(pts[0].v) - 12}">${fmt(pts[0].v)} ${u}</text><text class="valor" x="${W - 16}" y="${y(f.v) - 12}" text-anchor="end">${fmt(f.v)} ${u}</text>
+  <text x="16" y="172">${corta(pts[0].t)}</text><text x="${W - 16}" y="172" text-anchor="end">${corta(f.t)}</text></svg>
+  <p class="suave chico">${dif > 0 ? `Subiste ${fmt(dif)} ${u}` : dif < 0 ? `Bajaste ${fmt(-dif)} ${u}` : 'Te mantuviste igual'} en ${pts.length} entrenamientos.</p>`;
+}
+
+function vAjustes() {
+  const p = db.perfil;
+  return `<h1>Ajustes</h1><h2>Tus respuestas</h2><ul class="lista">${PREGUNTAS.map((q, i) => { const v = p[q.clave]; const t = q.varias ? (v.length ? q.opciones.filter(o => v.includes(o[0])).map(o => o[1]).join(', ') : 'Ninguna') : q.opciones.find(o => o[0] === v)[1]; return `<li class="fila entre" style="min-height:52px"><span class="suave">${['Objetivo', 'Experiencia', 'Días por semana', 'Tiempo por día', 'Equipo', 'Molestias', 'Prioridad'][i]}</span><span style="text-align:right">${t}</span></li>`; }).join('')}</ul>
+  <button class="boton" style="margin-top:14px" data-a="rehacer">Cambiar mis respuestas</button>
+  <h2>Tus datos</h2><p class="suave">Se guardan solo en este dispositivo. Si borrás los datos del navegador o cambiás de celular, se pierden: bajá una copia cada tanto.</p>
+  <div class="pila" style="margin-top:14px"><button class="boton" data-a="exportar">Guardar una copia</button><label class="boton" style="cursor:pointer">Recuperar una copia<input type="file" accept="application/json,.json" data-c="importar" style="position:absolute;opacity:0;width:1px;height:1px"></label></div>
+  <p style="margin-top:20px"><button class="texto peligro" data-a="borrar">Borrar todo</button></p>`;
+}
+
+// ---------- Entrenamiento ----------
+const actual = () => db.activa.items[db.activa.pos];
+function valores() { // peso y repeticiones que aparecen cargados para la próxima serie
+  const it = actual(), n = it.series.length, previa = ultimaVez(it.ejId, db.sesiones), sug = sugerir(it.plan, previa), clave = it.ejId + n;
+  if (campos?.clave !== clave) campos = { clave, kg: it.series.at(-1)?.kg ?? sug.kg ?? (POR_ID[it.ejId].equipo === 'barra' ? 20 : salto(POR_ID[it.ejId]) * 2), reps: sug.reps ?? previa?.series[Math.min(n, previa.series.length - 1)]?.reps ?? it.series.at(-1)?.reps ?? it.plan.min };
+  return { previa, sug };
+}
+function vDiscos(e, kg) {
+  if (e.equipo !== 'barra') return '';
+  const d = discos(kg), C = { 25: 'rojo', 20: 'azul', 15: 'amarillo', 10: 'verde' }, A = { 25: 56, 20: 56, 15: 48, 10: 42, 5: 34, 2.5: 28, 1.25: 24 };
+  const texto = kg < 20 ? 'La barra sola suele pesar 20 kg.' : !d.lado.length && d.exacto ? 'Solo la barra de 20 kg.' : `De cada lado: ${d.lado.map(fmt).join(' + ') || 'nada'}${d.exacto ? '' : ' (no llega justo con discos comunes)'}`;
+  return `<div class="barra peso" aria-hidden="true"><span class="tope"></span>${kg <= 400 ? d.lado.map(x => `<span class="disco" style="--c:var(--${C[x] || 'blanco'});height:${A[x]}px;width:26px">${fmt(x)}</span>`).join('') : ''}</div><p class="suave chico">${kg <= 400 ? texto : ''}</p>`;
+}
+function vSesion() {
+  const a = db.activa, it = actual(), e = POR_ID[it.ejId], { previa, sug } = valores(), hecho = it.series.length >= it.plan.series, ultimo = a.pos === a.items.length - 1;
+  const cab = `<div class="fila entre"><button class="texto" data-a="ir" data-v="hoy">Salir</button><span class="suave chico">${esc(a.nombre)}</span><button class="texto" data-a="terminar">Terminar</button></div>
+  <div class="puntos">${a.items.map((x, i) => `<button data-a="pos" data-i="${i}" class="${x.series.length >= x.plan.series ? 'listo' : x.series.length ? 'medio' : ''}" ${i === a.pos ? 'aria-current="step"' : ''} aria-label="Ejercicio ${i + 1}: ${POR_ID[x.ejId].nombre}"><i></i></button>`).join('')}</div>`;
+  if (a.descanso) {
+    const sig = hecho && !ultimo ? `Después: ${POR_ID[a.items[a.pos + 1].ejId].nombre}` : hecho ? 'Era la última serie' : `Después: serie ${it.series.length + 1} de ${it.plan.series}, ${e.nombre}`;
+    return `${cab}<section class="descanso" id="descanso"><h1 id="d-titulo">Descansá</h1><div class="anillo"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52"/><circle class="corre" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="100.5 100"/></svg><strong class="num" id="d-num"></strong></div>
+    <p>${resultado(it, previa, e)}</p><p class="suave" style="margin:4px 0 20px">${sig}</p>
+    <div class="pila"><button class="boton principal" data-a="saltar" id="d-boton">Saltar descanso</button><button class="boton" data-a="mas">Sumar 30 segundos</button><button class="texto" data-a="deshacer">Borrar la última serie</button></div></section>`;
+  }
+  const filas = Math.max(it.plan.series, it.series.length + (hecho ? 0 : 1), 1), kg = e.unidad === 'kg';
+  return `${cab}<h1>${e.nombre}</h1><p class="suave">${verPlan(it.plan)}${e.unidad === 'seg' ? '' : ' repeticiones'}. ${e.tip}</p>
+  ${hecho ? '' : `<p class="pista ${sug.sube ? 'sube' : ''}">${sug.motivo}</p>`}
+  <table class="series"><thead><tr><th>Serie</th><th>Última vez</th><th>Hoy</th></tr></thead><tbody>${Array.from({ length: filas }, (_, i) => {
+    const s = it.series[i], p = previa?.series[i], c = s && comparar(s, p, e.unidad);
+    return `<tr class="${s ? '' : i === it.series.length ? 'actual' : 'falta'}"><td>${i + 1}</td><td class="suave">${p ? verSerie(p, e) : '–'}</td><td>${s ? `${verSerie(s, e)} ${c ? flecha(c) : ''}` : i === it.series.length ? 'Ahora' : ''}</td></tr>`;
+  }).join('')}</tbody></table>
+  ${hecho && !a.extra ? `<div class="pila" style="margin-top:18px"><button class="boton principal registrar" data-a="${ultimo ? 'terminar' : 'proximo'}">${ultimo ? 'Terminar entrenamiento' : 'Siguiente ejercicio'}</button><button class="boton" data-a="extra">Hacer otra serie</button></div>`
+  : `${kg ? `<div id="discos">${vDiscos(e, campos.kg)}</div>` : ''}<div class="ruedas ${kg ? '' : 'una'}">${kg ? rueda('kg', 'Kilos', campos.kg, 'decimal') : ''}${rueda('reps', e.unidad === 'seg' ? 'Segundos' : 'Repeticiones', campos.reps, 'numeric')}</div>
+  <button class="boton principal registrar" data-a="registrar">Registrar serie ${it.series.length + 1}</button>`}
+  <div class="fila entre" style="margin-top:12px">${it.series.length ? '<button class="texto" data-a="deshacer">Borrar última serie</button>' : '<button class="texto" data-a="cambiar-hoy">Cambiar ejercicio</button>'}<button class="texto" data-a="nota">${it.nota ? 'Ver nota' : 'Agregar nota'}</button></div>`;
+}
+const rueda = (k, t, v, modo) => `<div class="rueda"><label for="c-${k}">${t}</label><div><button data-a="menos" data-k="${k}" aria-label="Bajar ${t.toLowerCase()}">−</button><input id="c-${k}" data-k="${k}" class="num" inputmode="${modo}" autocomplete="off" value="${fmt(v)}"><button data-a="mas-valor" data-k="${k}" aria-label="Subir ${t.toLowerCase()}">+</button></div></div>`;
+const flecha = c => `<span class="chico ${c.signo > 0 ? 'sube-t' : c.signo < 0 ? 'baja-t' : 'suave'}">${c.signo > 0 ? '▲ ' : c.signo < 0 ? '▼ ' : ''}${c.texto}</span>`;
+function resultado(it, previa, e) { const i = it.series.length - 1, s = it.series[i], c = comparar(s, previa?.series[i], e.unidad); return `Registraste ${verSerie(s, e)} ${c ? flecha(c) : ''}`; }
+
+function vResumen() {
+  const s = db.sesiones.at(-1), antes = db.sesiones.slice(0, -1);
+  const kilos = s.items.reduce((n, i) => n + i.series.reduce((m, x) => m + (x.kg || 0) * x.reps, 0), 0);
+  const mejoras = s.items.filter(i => { const p = ultimaVez(i.ejId, antes); return p && i.series.some((x, k) => comparar(x, p.series[k], POR_ID[i.ejId].unidad)?.signo > 0); });
+  const hechas = db.sesiones.filter(x => x.inicio >= +lunes(Date.now()));
+  const html = `<h1>Entrenamiento guardado</h1>${barraSemana(hechas, db.perfil.dias)}
+  <div class="resumen"><p><span class="num">${duracion(s)}</span><span class="suave chico">minutos</span></p><p><span class="num">${s.items.reduce((n, i) => n + i.series.length, 0)}</span><span class="suave chico">series</span></p><p><span class="num">${Math.round(kilos).toLocaleString('es-AR')}</span><span class="suave chico">kilos movidos</span></p></div>
+  ${mejoras.length ? `<h2>Superaste tu última vez</h2><ul class="porque">${mejoras.map(i => `<li>${POR_ID[i.ejId].nombre}</li>`).join('')}</ul>` : `<p class="suave">${antes.length ? 'Hoy no hubo marcas nuevas. Sumar el entrenamiento también cuenta.' : 'Ya tenés tu punto de partida. La próxima vez la app te compara con hoy.'}</p>`}
+  <button class="boton principal" style="margin-top:28px" data-a="ir" data-v="hoy">Listo</button>`;
+  discoNuevo = false;
+  return html;
+}
+const VISTAS = { hoy: vHoy, rutina: vRutina, progreso: vProgreso, ajustes: vAjustes, sesion: vSesion, resumen: vResumen };
+
+// ---------- Descanso, sonido y pantalla ----------
+let audio, bloqueo;
+function sonar() {
+  navigator.vibrate?.([250, 120, 250]);
+  if (audio?.state !== 'running') return;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = 880; g.gain.setValueAtTime(.25, audio.currentTime); g.gain.exponentialRampToValueAtTime(.001, audio.currentTime + .6);
+  o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + .6);
+}
+function tic() { // siempre se calcula contra la hora de fin: si el celular se duerme, no se desfasa
+  const d = db.activa?.descanso; if (!d || !enSesion() || !$('#d-num')) return;
+  const queda = Math.max(0, d.hasta - Date.now()), s = Math.ceil(queda / 1000);
+  $('#d-num').textContent = reloj(s);
+  $('.corre').style.strokeDashoffset = 100 - queda / d.total * 100;
+  if (!queda) {
+    $('#descanso').classList.add('fin'); $('#d-titulo').textContent = 'Dale, te toca'; $('#d-boton').textContent = 'Seguir'; $('.corre').style.strokeDashoffset = 0;
+    if (!d.avisado) { d.avisado = true; guardar(); sonar(); }
+  }
+}
+setInterval(tic, 250);
+async function pantallaEncendida() {
+  try {
+    if (enSesion() && document.visibilityState === 'visible') { if (!bloqueo || bloqueo.released) bloqueo = await navigator.wakeLock?.request('screen'); }
+    else { await bloqueo?.release(); bloqueo = null; }
+  } catch { /* sin permiso o batería baja: la pantalla sigue su ajuste normal */ }
+}
+document.addEventListener('visibilitychange', () => { pantallaEncendida(); tic(); });
+
+// ---------- Acciones ----------
+function crearRutina() {
+  const p = borrador; borrador = null; paso = 0; elegido = null;
+  db.perfil = { ...p, updatedAt: Date.now() }; db.rutina = armarRutina(p); guardar();
+  navigator.storage?.persist?.(); vista = 'rutina'; pintar(true);
+}
+const avanzar = () => { if (++paso >= PREGUNTAS.length) crearRutina(); else pintar(true); };
+const leerCampos = () => { for (const k of ['kg', 'reps']) { const c = $('#c-' + k); if (c) campos[k] = Number(c.value.trim().replace(',', '.')); } };
+function finalizar() {
+  const { pos, extra, descanso, ...s } = db.activa;
+  s.items = s.items.filter(i => i.series.length); s.fin = Math.max(...s.items.flatMap(i => i.series.map(x => x.ts))); s.updatedAt = Date.now();
+  db.sesiones.push(s); db.activa = null; elegido = null; discoNuevo = true; guardar(); cerrar(); vista = 'resumen'; pintar(true);
+}
+function reemplazos(ejId, ids, accion) {
+  const l = alternativas(ejId, db.perfil, ids);
+  return l.length ? `<ul class="lista">${l.map(e => `<li><button class="renglon" data-a="${accion}" data-e="${e.id}"><span class="crece">${e.nombre}</span><span class="suave chico">${EQUIPOS[e.equipo]}</span></button></li>`).join('')}</ul>` : '<p class="suave">No hay otra opción con tu equipo y tus molestias.</p>';
+}
+const btnCerrar = '<button class="boton" style="margin-top:16px;background:var(--placa-alta)" data-a="cerrar">Cerrar</button>';
+let ficha = null;
+
+const A = {
+  ir: d => { vista = d.v; if (d.v === 'hoy') mes = null; pintar(true); },
+  cerrar,
+  responder: d => { const q = PREGUNTAS[paso], v = q.opciones[d.i][0]; if (q.varias) { const l = borrador[q.clave]; borrador[q.clave] = l.includes(v) ? l.filter(x => x !== v) : [...l, v]; pintar(); } else { borrador[q.clave] = v; avanzar(); } },
+  seguir: avanzar,
+  atras: () => { paso--; pintar(true); },
+  cancelar: () => { borrador = null; paso = 0; pintar(true); },
+  rehacer: () => { if (db.activa) return avisar('Primero terminá el entrenamiento en curso.'); abrir('<h2>¿Armar una rutina nueva?</h2><p class="suave">Reemplaza la actual, incluidos los ejercicios que cambiaste. Tu historial y tus pesos quedan.</p><div class="pila" style="margin-top:18px"><button class="boton principal" data-a="rehacer-si">Responder de nuevo</button><button class="boton" data-a="cerrar">Dejar la que tengo</button></div>'); },
+  'rehacer-si': () => { cerrar(); borrador = { ...PERFIL0, ...db.perfil }; paso = 0; pintar(true); },
+  mes: d => { mes = new Date(mes.getFullYear(), mes.getMonth() + Number(d.n), 1); pintar(); },
+  'otro-dia': () => abrir(`<h2>Elegí el día</h2><ul class="lista">${db.rutina.dias.map((d, i) => `<li><button class="renglon t-${d.tipo}" data-a="elegir-dia" data-i="${i}"><span class="marca"></span><span class="crece">${esc(d.nombre)}</span><span class="suave chico">${minutos(d.ejercicios)} min</span></button></li>`).join('')}</ul>${btnCerrar}`),
+  'elegir-dia': d => { elegido = Number(d.i); cerrar(); pintar(); },
+  empezar: d => {
+    const x = db.rutina.dias[d.i]; campos = null;
+    db.activa = { id: uid(), diaId: x.id, rutinaId: db.rutina.id, nombre: x.nombre, tipo: x.tipo, inicio: Date.now(), pos: 0, items: x.ejercicios.map(p => ({ ejId: p.ejId, plan: { ...p }, series: [], nota: '' })) };
+    guardar(); vista = 'sesion'; pintar(true);
+  },
+  retomar: () => { vista = 'sesion'; pintar(true); },
+  pos: d => { const a = db.activa; a.pos = Number(d.i); a.descanso = null; a.extra = false; guardar(); pintar(true); },
+  proximo: () => A.pos({ i: db.activa.pos + 1 }),
+  extra: () => { db.activa.extra = true; guardar(); pintar(); },
+  menos: d => mover(d.k, -1), 'mas-valor': d => mover(d.k, 1),
+  registrar: () => {
+    leerCampos(); const a = db.activa, it = actual(), kg = POR_ID[it.ejId].unidad === 'kg';
+    if (!Number.isInteger(campos.reps) || campos.reps < 1 || campos.reps > 999) { avisar('Revisá las repeticiones: tiene que ser un número entero, desde 1.'); return $('#c-reps').focus(); }
+    if (kg && !(campos.kg >= 0 && campos.kg <= 999)) { avisar('Revisá el peso: tiene que ser un número entre 0 y 999.'); return $('#c-kg').focus(); }
+    it.series.push({ kg: kg ? campos.kg : null, reps: campos.reps, ts: Date.now() }); a.extra = false;
+    const fin = a.items.every(x => x.series.length >= x.plan.series), total = it.plan.descanso * 1000;
+    a.descanso = fin ? null : { hasta: Date.now() + total, total };
+    guardar(); pintar(true);
+  },
+  saltar: () => { const a = db.activa, it = actual(); a.descanso = null; if (it.series.length >= it.plan.series && a.pos < a.items.length - 1) a.pos++; guardar(); pintar(true); },
+  mas: () => { const d = db.activa.descanso, queda = Math.max(0, d.hasta - Date.now()) + 30000; db.activa.descanso = { hasta: Date.now() + queda, total: Math.max(d.total, queda) }; guardar(); pintar(); },
+  deshacer: () => { const s = actual().series.pop(); db.activa.descanso = null; guardar(); campos = null; valores(); if (s) { campos.reps = s.reps; if (s.kg != null) campos.kg = s.kg; } pintar(); avisar('Serie borrada.'); },
+  'cambiar-hoy': () => { if (actual().series.length) return avisar('Ya registraste series. Borralas para cambiar el ejercicio.'); abrir(`<h2>Cambiar por hoy</h2><p class="suave">Tu rutina queda como está.</p>${reemplazos(actual().ejId, db.activa.items.map(i => i.ejId), 'usar-hoy')}${btnCerrar}`); },
+  'usar-hoy': d => { const plan = prescribir(POR_ID[d.e], db.perfil); plan.series = actual().plan.series; db.activa.items[db.activa.pos] = { ejId: d.e, plan, series: [], nota: '' }; campos = null; guardar(); cerrar(); pintar(true); },
+  nota: () => abrir(`<h2><label for="nota">Nota de ${POR_ID[actual().ejId].nombre}</label></h2><textarea id="nota" rows="4" maxlength="500" placeholder="Cómo lo sentiste, técnica, molestias">${esc(actual().nota)}</textarea><button class="boton principal" style="margin-top:14px" data-a="guardar-nota">Guardar nota</button>`),
+  'guardar-nota': () => { actual().nota = $('#nota').value.trim(); guardar(); cerrar(); pintar(); },
+  terminar: () => {
+    const a = db.activa, hechas = a.items.reduce((n, i) => n + i.series.length, 0), faltan = a.items.filter(i => i.series.length < i.plan.series).length;
+    if (!hechas) return abrir('<h2>Todavía no registraste series</h2><p class="suave">Si salís ahora, este entrenamiento no se guarda.</p><div class="pila" style="margin-top:18px"><button class="boton principal" data-a="cerrar">Seguir entrenando</button><button class="boton" data-a="descartar">Descartar entrenamiento</button></div>');
+    if (!faltan) return finalizar();
+    abrir(`<h2>¿Terminar acá?</h2><p class="suave">${faltan === 1 ? 'Queda 1 ejercicio' : `Quedan ${faltan} ejercicios`} sin completar. Se guarda lo que hiciste.</p><div class="pila" style="margin-top:18px"><button class="boton principal" data-a="finalizar">Terminar y guardar</button><button class="boton" data-a="cerrar">Seguir entrenando</button></div>`);
+  },
+  finalizar,
+  descartar: () => { db.activa = null; guardar(); cerrar(); vista = 'hoy'; pintar(true); },
+  ficha: d => {
+    const e = POR_ID[d.e]; ficha = d.d != null ? { d: Number(d.d), k: Number(d.k) } : null; const p = ultimaVez(e.id, db.sesiones);
+    abrir(`<h2>${e.nombre}</h2><p class="suave">${MUSCULOS[e.musculo]}, ${EQUIPOS[e.equipo].toLowerCase()}</p><p style="margin:10px 0">${e.tip}</p>${p ? `<p class="suave">Última vez: ${p.series.map(s => verSerie(s, e)).join(', ')}</p>` : ''}
+    <h2 style="margin-top:22px">${ficha ? 'Cambiar por' : 'Alternativas'}</h2>${reemplazos(e.id, ficha ? db.rutina.dias[ficha.d].ejercicios.map(x => x.ejId) : [], ficha ? 'usar-siempre' : 'ficha')}${btnCerrar}`);
+  },
+  'usar-siempre': d => { const l = db.rutina.dias[ficha.d].ejercicios, plan = prescribir(POR_ID[d.e], db.perfil); plan.series = l[ficha.k].series; l[ficha.k] = plan; db.rutina.updatedAt = Date.now(); guardar(); cerrar(); elegido = null; pintar(); avisar(`Ahora hacés ${POR_ID[d.e].nombre.toLowerCase()}.`); },
+  biblioteca: () => abrir(`<h2>Todos los ejercicios</h2>${Object.entries(MUSCULOS).map(([m, t]) => `<details><summary>${t}</summary><ul class="lista">${EJERCICIOS.filter(e => e.musculo === m).map(e => `<li><button class="renglon" data-a="ficha" data-e="${e.id}"><span class="crece">${e.nombre}</span><span class="suave chico">${EQUIPOS[e.equipo]}</span></button></li>`).join('')}</ul></details>`).join('')}${btnCerrar}`),
+  'ver-sesion': d => { const s = db.sesiones.find(x => x.id === d.id); abrir(`<h2>${esc(s.nombre)}</h2><p class="suave">${fecha(s.inicio)}, ${duracion(s)} minutos</p><ul class="lista" style="margin-top:14px">${s.items.map(i => `<li style="padding:10px 0"><b>${POR_ID[i.ejId].nombre}</b><br><span class="suave">${i.series.map(x => verSerie(x, POR_ID[i.ejId])).join(', ')}</span>${i.nota ? `<br>${esc(i.nota)}` : ''}</li>`).join('')}</ul>${btnCerrar}<button class="texto peligro" data-a="borrar-sesion" data-id="${esc(s.id)}">Borrar este entrenamiento</button>`); },
+  'borrar-sesion': d => { const i = db.sesiones.findIndex(x => x.id === d.id), [s] = db.sesiones.splice(i, 1); guardar(); cerrar(); pintar(); deshacer = () => { db.sesiones.splice(i, 0, s); guardar(); pintar(); }; avisar('Entrenamiento borrado.', '<button data-a="recuperar">Deshacer</button>'); tAviso = setTimeout(() => $('#aviso').innerHTML = '', 8000); },
+  recuperar: () => { deshacer?.(); deshacer = null; avisar('Entrenamiento recuperado.'); },
+  exportar: async () => {
+    const f = new Date(), nombre = `fierro-${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}-${String(f.getDate()).padStart(2, '0')}.json`, archivo = new File([JSON.stringify(db)], nombre, { type: 'application/json' });
+    const u = URL.createObjectURL(archivo), l = Object.assign(document.createElement('a'), { href: u, download: nombre }); l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); avisar('Copia guardada en tus descargas.');
+  },
+  borrar: () => abrir('<h2>¿Borrar todo?</h2><p class="suave">Se borran tu rutina y tus entrenamientos de este dispositivo. No se puede deshacer, salvo que tengas una copia.</p><div class="pila" style="margin-top:18px"><button class="boton" data-a="cerrar">No borrar</button><button class="texto peligro" data-a="borrar-si">Borrar todo</button></div>'),
+  'borrar-si': () => { db = vacio(); guardar(); cerrar(); vista = 'hoy'; paso = 0; borrador = null; pintar(true); },
+  'importar-si': () => { db = porImportar; porImportar = null; borrador = null; campos = null; elegido = null; guardar(); cerrar(); vista = 'hoy'; pintar(true); avisar('Copia recuperada.'); },
+  actualizar: () => { recargar = true; nuevoSW?.postMessage('actualizar'); },
+};
+let deshacer = null, porImportar = null, nuevoSW = null, recargar = false;
+function mover(k, s) {
+  leerCampos(); const e = POR_ID[actual().ejId], paso = k === 'kg' ? salto(e) : e.unidad === 'seg' ? 5 : 1;
+  campos[k] = Math.min(999, Math.max(k === 'kg' ? 0 : 1, (Number.isFinite(campos[k]) ? campos[k] : 0) + s * paso)); $('#c-' + k).value = fmt(campos[k]);
+  if (k === 'kg') $('#discos').innerHTML = vDiscos(e, campos.kg);
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  if (enSesion()) { audio ??= window.AudioContext && new AudioContext(); if (audio?.state === 'suspended') audio.resume(); }
+  A[b.dataset.a]?.(b.dataset);
+});
+document.addEventListener('focusin', e => { if (e.target.matches('.rueda input')) e.target.select(); });
+document.addEventListener('input', e => { if (e.target.dataset.k) { leerCampos(); if (e.target.dataset.k === 'kg' && Number.isFinite(campos.kg)) $('#discos').innerHTML = vDiscos(POR_ID[actual().ejId], campos.kg); } });
+document.addEventListener('change', async e => {
+  const c = e.target.dataset.c;
+  if (c === 'grafico') { ejGrafico = e.target.value; pintar(); $('#ej').focus(); }
+  if (c === 'importar') {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try { const d = JSON.parse(await f.text()); if (!valido(d)) throw 0; porImportar = d; abrir(`<h2>¿Recuperar esta copia?</h2><p class="suave">Tiene ${d.sesiones.length} entrenamientos guardados. Reemplaza los datos (${db.sesiones.length} entrenamientos) que hay ahora en este dispositivo.</p><div class="pila" style="margin-top:18px"><button class="boton principal" data-a="importar-si">Recuperar copia</button><button class="boton" data-a="cerrar">Cancelar</button></div>`); }
+    catch { avisar('Ese archivo no es una copia de Fierro. Elegí uno que empiece con “fierro-”.'); }
+  }
+});
+
+if (db.activa) vista = 'sesion';
+pintar();
+if (danado) avisar('No se pudieron leer tus datos guardados. Recuperá una copia desde Ajustes.');
+
+if ('serviceWorker' in navigator) {
+  const ofrecer = w => { nuevoSW = w; if (!enSesion()) avisar('Hay una versión nueva.', '<button data-a="actualizar">Actualizar</button>'); };
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (recargar) location.reload(); });
+  navigator.serviceWorker.register('sw.js').then(r => {
+    if (r.waiting && navigator.serviceWorker.controller) ofrecer(r.waiting);
+    r.addEventListener('updatefound', () => { const w = r.installing; w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) ofrecer(w); }); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') r.update().catch(() => {}); });
+  }).catch(() => {});
+}
