@@ -181,7 +181,10 @@ function aplicar(svg, id, u) {
     t(q + 'b1', pos(l.brazo.o, l.brazo.a, l.brazo.s1)); t(q + 'b2', pos(l.brazo.codo, l.brazo.b, l.brazo.s2)); t(q + 'h', pos(l.brazo.o));
     t(q + 'p1', pos(l.pierna.o, l.pierna.a, l.pierna.s1)); t(q + 'p2', pos(l.pierna.codo, l.pierna.b, l.pierna.s2)); t(q + 'pie', pos(l.pierna.fin, -(l.pierna.fa || 0)));
   }
-  p.eq.innerHTML = equipo(x, r);
+  // El equipo se arma una vez; después solo se cambian los números que se movieron
+  const html = equipo(x, r), eq = svg._eq;
+  if (!eq) { p.eq.innerHTML = html; svg._eq = [...p.eq.querySelectorAll('*')].flatMap(e => [...e.attributes].map(a => ({ e, k: a.name, v: a.value }))); }
+  else (html.match(/"[^"]*"/g) || []).forEach((v, i) => { v = v.slice(1, -1); if (eq[i].v !== v) { eq[i].v = v; eq[i].e.setAttribute(eq[i].k, v); } });
 }
 // Encuadre: lo justo para que entren las dos poses
 function encuadre(id) {
@@ -215,9 +218,9 @@ export function animar(raiz) { // deja lista la primera pose apenas se dibuja la
 }
 function cuadro(ahora) {
   requestAnimationFrame(cuadro);
-  if (ahora - ultimo < 32) return; ultimo = ahora;
+  if (ahora - ultimo < 10) return; ultimo = ahora;
   const hoja = document.querySelector('dialog[open]');
-  (hoja || document).querySelectorAll('[data-demo][aria-pressed=false]').forEach(b => fijar(b, fase(ahora - inicio, M[b.dataset.demo][2]?.quieto)));
+  (hoja || document).querySelectorAll('[data-demo][aria-pressed=false]').forEach(b => { const u = fase(ahora - inicio, M[b.dataset.demo][2]?.quieto); if (b._u !== u) fijar(b, b._u = u); });
 }
 requestAnimationFrame(cuadro);
 document.addEventListener('click', e => { const b = e.target.closest('[data-demo]'); if (b) b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'); });

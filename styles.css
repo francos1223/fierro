@@ -35,22 +35,20 @@ h1 { font-size: 2rem; } h2 { font-size: 1.25rem; letter-spacing: -.015em; margin
 .principal { min-height: 58px; font-size: 1.0625rem; } .principal svg.solido { fill: currentColor; stroke: none; width: 18px; }
 
 /* Botón principal: un haz de luz recorre el borde. Adaptado de Shiny Button (@hyperiux, 21st.dev). */
-@property --giro { syntax: "<angle>"; initial-value: 0deg; inherits: true; }
-@property --arco { syntax: "<percentage>"; initial-value: 6%; inherits: true; }
-@property --destello { syntax: "<color>"; initial-value: white; inherits: true; }
-@property --desvio { syntax: "<angle>"; initial-value: 0deg; inherits: true; }
-@property --aire { syntax: "<number>"; initial-value: 0; inherits: true; }
-.boton.principal { --giro: 0deg; --arco: 5%; --destello: #fff; position: relative; isolation: isolate; overflow: hidden; border: 1.5px solid transparent; border-radius: 32px; color: #fff;
-  box-shadow: inset 0 0 0 1px #1a1818, inset 0 -6px calc(16px + 16px * var(--aire)) rgb(255 80 0 / calc(.12 + .38 * var(--aire)));
-  background: linear-gradient(#000, #000) padding-box, conic-gradient(from calc(var(--giro) - var(--desvio)), transparent, var(--led) var(--arco), var(--destello) calc(var(--arco) * 2), var(--led) calc(var(--arco) * 3), transparent calc(var(--arco) * 4)) border-box, linear-gradient(#5c2600, #5c2600) border-box;
-  animation: girar 3s linear infinite, respirar 4.5s ease-in-out infinite; transition: --arco .8s cubic-bezier(.25, 1, .5, 1), --desvio .8s cubic-bezier(.25, 1, .5, 1), --destello .8s, transform .15s var(--curva), box-shadow .5s; }
-.boton.principal::before, .boton.principal::after { content: ""; position: absolute; left: 50%; top: 50%; translate: -50% -50%; z-index: -1; pointer-events: none; }
-.boton.principal::before { width: calc(100% - 6px); height: calc(100% - 6px); border-radius: inherit; opacity: .4; background: radial-gradient(circle at 2px 2px, #fff .5px, transparent 0) 0 0 / 4px 4px space; mask-image: conic-gradient(from calc(var(--giro) + 45deg), #000, transparent 10% 90%, #000); }
-.boton.principal::after { width: 100%; aspect-ratio: 1; opacity: .6; background: linear-gradient(-50deg, transparent, var(--led), transparent); mask-image: radial-gradient(circle at bottom, transparent 40%, #000); rotate: var(--giro); }
-.boton.principal:is(:active, :focus-visible) { --arco: 20%; --desvio: 95deg; --destello: var(--led-claro); box-shadow: inset 0 -6px 28px rgb(255 80 0 / .75), 0 0 22px rgb(255 80 0 / .45); }
-@media (hover: hover) { .boton.principal:hover { --arco: 20%; --desvio: 95deg; --destello: var(--led-claro); box-shadow: inset 0 -6px 28px rgb(255 80 0 / .65); } }
-.fijo .boton.principal { animation-iteration-count: 2; } /* la pantalla queda encendida todo el entrenamiento: se cuida la batería */
-@keyframes girar { to { --giro: 360deg; } } @keyframes respirar { 50% { --aire: 1; } }
+/* Cada luz es una capa que solo gira o cambia de opacidad: así la mueve la placa de video y el celular no redibuja nada. */
+.boton.principal { position: relative; isolation: isolate; overflow: hidden; border-radius: 32px; background: #5c2600; color: #fff; transition: transform .15s var(--curva), box-shadow .5s; }
+.luz, .luz * { position: absolute; pointer-events: none; } .luz { inset: 0; z-index: -1; border-radius: inherit; overflow: hidden; }
+.luz .gira { left: 50%; top: 50%; width: 104%; aspect-ratio: 1; margin: -52% 0 0 -52%; will-change: transform; animation: girar 3s linear infinite; }
+.haz { background: conic-gradient(transparent, var(--led) 5%, #fff 10%, var(--led) 15%, transparent 20%); }
+.haz.ancho { background: conic-gradient(from -95deg, transparent, var(--led) 20%, var(--led-claro) 40%, var(--led) 60%, transparent 80%); opacity: 0; transition: opacity .5s; }
+.luz .nucleo { inset: 1.5px; border-radius: 31px; overflow: hidden; background: radial-gradient(circle at 2px 2px, rgb(255 255 255 / .4) .5px, transparent 0) 2px 2px / 4px 4px, #000; }
+.tapa { background: conic-gradient(from 45deg, transparent, #000 10% 90%, transparent); }
+.brillo { opacity: .6; background: linear-gradient(-50deg, transparent, var(--led), transparent); mask-image: radial-gradient(circle at bottom, transparent 40%, #000); }
+.aire { inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #1a1818, inset 0 -6px 30px rgb(255 80 0 / .5); opacity: .3; will-change: opacity; animation: respirar 4.5s ease-in-out infinite; }
+.boton.principal:is(:active, :focus-visible) { box-shadow: 0 0 22px rgb(255 80 0 / .45); } .boton.principal:is(:active, :focus-visible) .ancho { opacity: 1; }
+@media (hover: hover) { .boton.principal:hover .ancho { opacity: 1; } }
+.fijo .luz * { animation-iteration-count: 2 !important; } /* la pantalla queda encendida todo el entrenamiento: se cuida la batería */
+@keyframes girar { to { transform: rotate(360deg); } } @keyframes respirar { 50% { opacity: 1; } }
 
 .contorno { min-height: 44px; padding: 0 14px; border-radius: 12px; box-shadow: inset 0 0 0 1px rgb(249 250 251 / .3); font-weight: 550; font-size: .9375rem; }
 /* Los demás responden al toque con un destello que se apaga solo */
@@ -80,7 +78,7 @@ nav button svg.i { width: 20px; height: 20px; } nav button[aria-current]::after 
 .sesion .escena::after { width: 170px; }
 .marca { width: 34px; height: 34px; border-radius: 10px; display: block; }
 /* Demostración animada */
-.demo { display: block; width: 100%; padding: 0; } .demo svg { display: block; width: 100%; height: 100%; }
+.demo { display: block; width: 100%; padding: 0; } .demo svg { will-change: transform; display: block; width: 100%; height: 100%; }
 .piso { stroke: #333; stroke-width: 1; } .lejos { opacity: .45; } .obj { fill: #303134; stroke: #55575b; stroke-width: .6; } .obj-l { fill: none; stroke: #6b6d71; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; } .grueso { stroke: #b9bcc1; stroke-width: 3.4; } .cable { fill: none; stroke: #8a8c90; stroke-width: 1.2; }
 .disco-l { fill: #cfd2d6; stroke: #f3f4f5; stroke-width: .8; } circle.disco-l { fill: #3a3c40; stroke: #cfd2d6; stroke-width: 2; } .disco-c { fill: #cfd2d6; }
 .mini { width: 56px; height: 56px; flex: none; border-radius: 50%; overflow: hidden; background: radial-gradient(circle at 50% 35%, #303134, #161616); display: block; } .mini svg { display: block; width: 100%; height: 100%; }
@@ -137,8 +135,8 @@ summary { min-height: 64px; display: flex; align-items: center; cursor: pointer;
 .rueda div { display: flex; align-items: center; } .rueda button { width: 48px; height: 52px; flex: none; display: grid; place-items: center; color: var(--medio); border-radius: 12px; }
 .rueda input { width: 100%; min-width: 0; background: none; border: 0; outline: 0; text-align: center; font-weight: 600; font-size: 2rem; letter-spacing: -.03em; padding: 0; }
 .fijo { position: sticky; bottom: 0; z-index: 2; margin: 4px -20px 0; padding: 12px 20px calc(12px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--negro) 14px); } main.sin-nav:has(.fijo) { padding-bottom: 0; } .fijo .boton { min-height: 60px; font-size: 1.125rem; }
-.descanso { text-align: center; padding-top: 36px; } .anillo { position: relative; width: min(74vw, 290px); margin: 30px auto; background: radial-gradient(closest-side, #232427, transparent); } .anillo svg { display: block; width: 100%; transform: rotate(-90deg); } .anillo circle { fill: none; stroke-width: 4; stroke: var(--mas-alto); } .anillo svg { overflow: visible; } .anillo .corre { stroke: var(--led); stroke-linecap: round; filter: drop-shadow(0 0 2px rgb(255 106 0 / .9)) drop-shadow(0 0 7px rgb(255 80 0 / .75)); }
-.anillo strong { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 600; font-size: 4.5rem; letter-spacing: -.04em; } .descanso.fin .corre { stroke: var(--sube); filter: drop-shadow(0 0 5px rgb(76 215 142 / .6)); }
+.descanso { text-align: center; padding-top: 36px; } .anillo { position: relative; width: min(74vw, 290px); margin: 30px auto; background: radial-gradient(closest-side, #232427, transparent); } .anillo svg { display: block; width: 100%; transform: rotate(-90deg); } .anillo circle { fill: none; stroke-width: 4; stroke: var(--mas-alto); } .anillo svg { overflow: visible; } .corre { transition: stroke-dashoffset .25s steps(5); } .anillo .corre circle { stroke: var(--led); stroke-linecap: round; }
+.anillo strong { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 600; font-size: 4.5rem; letter-spacing: -.04em; } .descanso.fin .anillo .corre circle { stroke: var(--sube); }
 
 select, textarea { width: 100%; background: var(--panel); border: 1px solid var(--linea); border-radius: 14px; padding: 12px 14px; min-height: 54px; }
 .grafico { width: 100%; display: block; margin-top: 16px; } .grafico text { fill: var(--suave); font: 12px Geist, sans-serif; } .grafico .valor { fill: var(--claro); font-weight: 600; font-size: 13px; }

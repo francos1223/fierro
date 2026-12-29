@@ -61,7 +61,9 @@ function avisar(texto, boton) {
   $('#aviso').innerHTML = `<span>${esc(texto)}</span>${boton || ''}`;
   if (!boton) tAviso = setTimeout(() => $('#aviso').innerHTML = '', 3500);
 }
-function abrir(html) { hoja.innerHTML = html; animar(hoja); if (!hoja.open) hoja.showModal(); hoja.scrollTop = 0; }
+const LUZ = '<span class="luz" aria-hidden="true"><i class="haz gira"></i><i class="haz ancho gira"></i><span class="nucleo"><i class="tapa gira"></i><i class="brillo gira"></i><i class="aire"></i></span></span>';
+const encender = raiz => raiz.querySelectorAll('.boton.principal').forEach(b => b.insertAdjacentHTML('afterbegin', LUZ));
+function abrir(html) { hoja.innerHTML = html; animar(hoja); encender(hoja); if (!hoja.open) hoja.showModal(); hoja.scrollTop = 0; }
 const cerrar = () => hoja.open && hoja.close();
 hoja.addEventListener('click', e => { if (e.target === hoja) cerrar(); });
 
@@ -75,7 +77,7 @@ function pintar(arriba) {
   const pregunta = !!borrador, sinNav = pregunta || vista === 'sesion' || vista === 'resumen';
   app.className = sinNav ? 'sin-nav' : '';
   app.innerHTML = pregunta ? vPregunta() : VISTAS[vista]();
-  animar(app);
+  animar(app); encender(app);
   nav.hidden = sinNav;
   nav.innerHTML = [['hoy', 'Hoy'], ['rutina', 'Rutina'], ['progreso', 'Progreso'], ['ajustes', 'Ajustes']]
     .map(([v, t]) => `<button data-a="ir" data-v="${v}" ${v === vista ? 'aria-current="page"' : ''}>${ico(v)}${t}</button>`).join('');
@@ -185,7 +187,7 @@ function vSesion() {
   <div class="tira">${a.items.map((x, i) => `<button data-a="pos" data-i="${i}" class="${x.series.length >= x.plan.series ? 'listo' : ''}" ${i === a.pos ? 'aria-current="step"' : ''} aria-label="Ejercicio ${i + 1}: ${POR_ID[x.ejId].nombre}${x.series.length >= x.plan.series ? ', completo' : ''}">${mini(x.ejId)}${x.series.length >= x.plan.series ? `<span class="ok">${ico('check')}</span>` : ''}</button>`).join('')}</div>`;
   if (a.descanso) {
     const sig = hecho && !ultimo ? `Después: ${POR_ID[a.items[a.pos + 1].ejId].nombre}` : hecho ? 'Era la última serie' : `Después: serie ${it.series.length + 1} de ${it.plan.series}, ${e.nombre}`;
-    return `${cab}<section class="descanso" id="descanso"><h1 id="d-titulo">Descansá</h1><div class="anillo"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52"/><circle class="corre" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="100.5 100"/></svg><strong class="num" id="d-num"></strong></div>
+    return `${cab}<section class="descanso" id="descanso"><h1 id="d-titulo">Descansá</h1><div class="anillo"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52"/><g class="corre" stroke-dasharray="100.5 100">${[...Array(13)].map((_, i) => `<circle cx="60" cy="60" r="52" pathLength="100" style="${i < 12 ? `stroke-width:${22 - i * 1.5};opacity:${(.02 + i * .006).toFixed(3)}` : ''}"/>`).join('')}</g></svg><strong class="num" id="d-num"></strong></div>
     <p>${resultado(it, previa, e)}</p><p class="suave" style="margin:4px 0 20px">${sig}</p>
     <div class="pila"><button class="boton principal" data-a="saltar" id="d-boton">Saltar descanso</button><button class="boton" data-a="mas">Sumar 30 segundos</button><button class="texto" data-a="deshacer">Borrar la última serie</button></div></section>`;
   }
@@ -233,7 +235,7 @@ function tic() { // siempre se calcula contra la hora de fin: si el celular se d
   $('#d-num').textContent = reloj(s);
   $('.corre').style.strokeDashoffset = 100 - queda / d.total * 100;
   if (!queda) {
-    $('#descanso').classList.add('fin'); $('#d-titulo').textContent = 'Dale, te toca'; $('#d-boton').textContent = 'Seguir'; $('.corre').style.strokeDashoffset = 0;
+    $('#descanso').classList.add('fin'); $('#d-titulo').textContent = 'Dale, te toca'; $('#d-boton').lastChild.textContent = 'Seguir'; $('.corre').style.strokeDashoffset = 0;
     if (!d.avisado) { d.avisado = true; guardar(); sonar(); }
   }
 }
