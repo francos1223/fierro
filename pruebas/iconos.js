@@ -41,3 +41,7 @@ function png(n, escala) {
 }
 for (const [nombre, n, e] of [['icono-180', 180, 1], ['icono-192', 192, 1], ['icono-512', 512, 1], ['icono-maskable-512', 512, .78]])
   writeFileSync(new URL(`../iconos/${nombre}.png`, import.meta.url), png(n, e));
+// favicon.ico: tres tamaños en un solo archivo
+const chicos = [16, 32, 48].map(n => [n, png(n, 1.25)]), cab = Buffer.alloc(6 + 16 * chicos.length); cab.writeUInt16LE(1, 2); cab.writeUInt16LE(chicos.length, 4);
+let desde = cab.length; chicos.forEach(([n, d], i) => { const o = 6 + i * 16; cab[o] = cab[o + 1] = n; cab.writeUInt16LE(1, o + 4); cab.writeUInt16LE(24, o + 6); cab.writeUInt32LE(d.length, o + 8); cab.writeUInt32LE(desde, o + 12); desde += d.length; });
+writeFileSync(new URL('../favicon.ico', import.meta.url), Buffer.concat([cab, ...chicos.map(c => c[1])]));

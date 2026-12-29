@@ -2,6 +2,7 @@ import { EJERCICIOS, POR_ID, MUSCULOS, EQUIPOS } from './datos.js';
 import { PREGUNTAS, armarRutina, prescribir, minutos, alternativas, ultimaVez, sugerir, comparar, discos, siguienteDia, salto, fmt } from './reglas.js';
 import { figura, mini, DEFS } from './figura.js';
 import { demo, animar } from './demo.js';
+import * as nube from './nube.js';
 
 const CLAVE = 'fierro.v1', $ = s => document.querySelector(s);
 const app = $('#app'), nav = $('#nav'), hoja = $('#hoja');
@@ -42,8 +43,45 @@ let db = leer();
 function guardar() {
   try { localStorage.setItem(CLAVE, JSON.stringify(db)); }
   catch { avisar('No se pudo guardar. Liberá espacio en el celular.'); }
+  programar();
 }
 window.addEventListener('storage', e => { if (e.key === CLAVE) { db = leer(); pintar(); } });
+
+// ---------- Sincronización ----------
+let tSync, sincronizando = false, otraVez = false, huella = '', falla = '';
+const programar = (ms = 2500) => { if (!nube.cuenta() || (huella && huella === JSON.stringify(nube.indice(db)))) return; clearTimeout(tSync); tSync = setTimeout(sincronizar, ms); };
+async function sincronizar() {
+  const c = nube.cuenta(); if (!c || c.caida || c.elegir) return;
+  if (sincronizando) { otraVez = true; return; }
+  sincronizando = true; estadoNube();
+  try {
+    const cambios = await nube.sincronizar(() => db, valido);
+    if (!nube.cuenta()) return;
+    falla = ''; huella = JSON.stringify(nube.indice(db));
+    if (cambios) {
+      localStorage.setItem(CLAVE, JSON.stringify(db)); elegido = null;
+      if (borrador && primeraVez && db.rutina) { borrador = null; paso = 0; vista = 'hoy'; }
+      if (db.rutina) primeraVez = false;
+      if (!hoja.open && !borrador && !enSesion()) pintar();
+    }
+  } catch (e) { falla = nube.cuenta()?.caida ? '' : navigator.onLine === false || !e.estado ? 'Sin conexión. Se sincroniza cuando vuelva.' : 'No se pudo sincronizar. Tus datos siguen en este dispositivo.'; }
+  finally { sincronizando = false; estadoNube(); if (otraVez) { otraVez = false; sincronizar(); } }
+}
+function textoNube() {
+  const c = nube.cuenta();
+  if (c.caida) return 'La sesión se cerró. Volvé a entrar para seguir sincronizando.';
+  if (c.elegir) return 'Falta elegir qué rutina usar.';
+  if (sincronizando) return 'Sincronizando…';
+  return falla || (c.ultima ? `Sincronizado: ${new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(c.ultima)}` : 'Todavía no se sincronizó.');
+}
+const estadoNube = () => { const e = $('#nube-estado'); if (e && nube.cuenta()) e.textContent = textoNube(); };
+async function trasEntrar() {
+  if (await nube.rutinaDistinta(db)) { nube.marcar({ elegir: true }); elegirRutina(); if (vista === 'ajustes') pintar(); return; }
+  cerrar(); avisar('Cuenta conectada.'); if (vista === 'ajustes' && !borrador) pintar();
+  await sincronizar();
+}
+const elegirRutina = () => abrir('<h2>¿Qué rutina querés usar?</h2><p class="suave">La de tu cuenta es distinta de la de este dispositivo. Los entrenamientos de los dos se suman, elijas la que elijas.</p><div class="pila" style="margin-top:18px"><button class="boton" data-a="rutina-nube">La de mi cuenta</button><button class="boton" data-a="rutina-local">La de este dispositivo</button></div>');
+addEventListener('online', () => sincronizar());
 
 // ---------- Utilidades ----------
 const dia = t => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
@@ -68,15 +106,16 @@ const cerrar = () => hoja.open && hoja.close();
 hoja.addEventListener('click', e => { if (e.target === hoja) cerrar(); });
 
 // ---------- Estado de pantalla ----------
-let vista = 'hoy', paso = 0, borrador = null, elegido = null, ejGrafico = null, mes = null, discoNuevo = false, campos = null;
+let vista = 'hoy', paso = 0, borrador = null, elegido = null, ejGrafico = null, mes = null, discoNuevo = false, campos = null, primeraVez = !db.rutina;
 const enSesion = () => vista === 'sesion' && db.activa;
 
+const PIE = '<footer class="pie"><a href="privacidad.html">Privacidad</a><a href="terminos.html">Términos</a></footer>';
 function pintar(arriba) {
   if (!db.rutina && !borrador) borrador = { ...PERFIL0, ...db.perfil };
   if (vista === 'sesion' && !db.activa) vista = 'hoy';
   const pregunta = !!borrador, sinNav = pregunta || vista === 'sesion' || vista === 'resumen';
   app.className = sinNav ? 'sin-nav' : '';
-  app.innerHTML = pregunta ? vPregunta() : VISTAS[vista]();
+  app.innerHTML = (pregunta ? vPregunta() : VISTAS[vista]()) + ((pregunta ? !paso : !sinNav) ? PIE : '');
   animar(app); encender(app);
   nav.hidden = sinNav;
   nav.innerHTML = [['hoy', 'Hoy'], ['rutina', 'Rutina'], ['progreso', 'Progreso'], ['ajustes', 'Ajustes']]
@@ -89,10 +128,10 @@ function pintar(arriba) {
 function vPregunta() {
   const q = PREGUNTAS[paso], v = borrador[q.clave];
   return `<div class="avance" role="img" aria-label="Pregunta ${paso + 1} de ${PREGUNTAS.length}">${PREGUNTAS.map((_, i) => `<i class="${i <= paso ? 'hecho' : ''}"></i>`).join('')}</div>
-  ${paso || db.rutina ? '' : '<img class="logo" src="iconos/icono-192.png" alt="Fierro">'}<h1>${q.titulo}</h1>${q.ayuda ? `<p class="suave" style="margin-top:8px">${q.ayuda}</p>` : ''}
+  ${paso || db.rutina ? '' : '<img class="logo" src="iconos/logo.webp" width="84" height="84" alt="Fierro">'}<h1>${q.titulo}</h1>${q.ayuda ? `<p class="suave" style="margin-top:8px">${q.ayuda}</p>` : ''}
   <div class="opciones">${q.opciones.map(([k, t, s], i) => `<button class="opcion" data-a="responder" data-i="${i}" aria-pressed="${q.varias ? v.includes(k) : v === k}"><span><b>${t}</b>${s ? `<span>${s}</span>` : ''}</span><span class="punto">${ico('check')}</span></button>`).join('')}</div>
   ${q.varias ? `<button class="boton principal" data-a="seguir">${v.length ? 'Seguir' : 'No me molesta nada'}</button>` : ''}
-  <div class="fila entre">${paso ? '<button class="texto" data-a="atras">Volver</button>' : '<span></span>'}${db.rutina ? '<button class="texto" data-a="cancelar">Cancelar</button>' : ''}</div>`;
+  <div class="fila entre">${paso ? '<button class="texto" data-a="atras">Volver</button>' : primeraVez && !nube.cuenta() ? '<button class="texto" data-a="cuenta">Ya tengo cuenta</button>' : '<span></span>'}${db.rutina ? '<button class="texto" data-a="cancelar">Cancelar</button>' : ''}</div>`;
 }
 
 const barraSemana = (hechas, total) => `<div class="semana" role="img" aria-label="${hechas.length} de ${total} entrenamientos esta semana">${Array.from({ length: Math.max(total, hechas.length) }, (_, i) => `<i class="${i < hechas.length ? 'hecho' : ''} ${discoNuevo && i === hechas.length - 1 ? 'nuevo' : ''}"></i>`).join('')}</div>`;
@@ -103,7 +142,7 @@ function vHoy() {
   const hechas = sesiones.filter(s => s.inicio >= +lunes(Date.now()));
   const total = perfil.dias, faltan = total - hechas.length;
   const i = elegido ?? siguienteDia(rutina, sesiones), d = rutina.dias[i];
-  const html = `<div class="fila"><img class="marca" src="iconos/icono-192.png" alt="Fierro"><b class="crece" style="font-weight:600">${faltan > 0 ? 'Esta semana' : 'Semana completa'}</b><span class="suave num">${hechas.length} de ${total}</span></div>${barraSemana(hechas, total)}
+  const html = `<div class="fila"><img class="marca" src="iconos/logo.webp" width="34" height="34" alt="Fierro"><b class="crece" style="font-weight:600">${faltan > 0 ? 'Esta semana' : 'Semana completa'}</b><span class="suave num">${hechas.length} de ${total}</span></div>${barraSemana(hechas, total)}
   <section class="hoy">${activa ? `<div class="escena">${figura(activa.items.map(x => x.ejId))}</div><div class="cabeza"><h1>${esc(activa.nombre)}</h1><p class="datos"><span>Entrenamiento en curso</span></p></div><button class="boton principal" data-a="retomar">${PLAY}Seguir entrenando</button>`
   : `<div class="escena">${figura(d.ejercicios.map(x => x.ejId))}</div><div class="cabeza"><h1>${esc(d.nombre)}</h1>${datos(d)}</div>
   <button class="boton principal" data-a="empezar" data-i="${i}">${PLAY}Empezar entrenamiento</button><button class="boton" style="margin-top:10px" data-a="otro-dia">Hacer otro día</button>
@@ -159,11 +198,16 @@ function grafico(id) {
   <p class="suave chico">${dif > 0 ? `Subiste ${fmt(dif)} ${u}` : dif < 0 ? `Bajaste ${fmt(-dif)} ${u}` : 'Te mantuviste igual'} en ${pts.length} entrenamientos.</p>`;
 }
 
+function vCuenta() {
+  const c = nube.cuenta();
+  if (!c) return '<h2>Tu cuenta</h2><p class="suave">Entrá para ver lo mismo en el celular y en la computadora.</p><button class="boton" style="margin-top:14px" data-a="cuenta">Entrar</button>';
+  return `<h2>Tu cuenta</h2><p>${esc(c.correo)}</p><p class="suave" id="nube-estado" role="status">${textoNube()}</p><div class="pila" style="margin-top:14px">${c.caida ? '<button class="boton" data-a="cuenta">Volver a entrar</button>' : c.elegir ? '<button class="boton" data-a="elegir-rutina">Elegir rutina</button>' : '<button class="boton" data-a="sincronizar">Sincronizar ahora</button>'}</div><button class="texto" data-a="salir">Cerrar sesión</button>`;
+}
 function vAjustes() {
   const p = db.perfil;
   return `<h1>Ajustes</h1><h2>Tus respuestas</h2><ul class="lista">${PREGUNTAS.map((q, i) => { const v = p[q.clave]; const t = q.varias ? (v.length ? q.opciones.filter(o => v.includes(o[0])).map(o => o[1]).join(', ') : 'Ninguna') : q.opciones.find(o => o[0] === v)[1]; return `<li class="fila entre" style="min-height:52px"><span class="suave">${['Objetivo', 'Experiencia', 'Días por semana', 'Tiempo por día', 'Equipo', 'Molestias', 'Prioridad'][i]}</span><span style="text-align:right">${t}</span></li>`; }).join('')}</ul>
   <button class="boton" style="margin-top:14px" data-a="rehacer">Cambiar mis respuestas</button>
-  <h2>Tus datos</h2><p class="suave">Se guardan solo en este dispositivo. Si borrás los datos del navegador o cambiás de celular, se pierden: bajá una copia cada tanto.</p>
+  ${vCuenta()}<h2>Tus datos</h2><p class="suave">${nube.cuenta() ? 'Se guardan en este dispositivo y en tu cuenta. Igual podés bajar una copia.' : 'Se guardan solo en este dispositivo. Si borrás los datos del navegador o cambiás de celular, se pierden: bajá una copia cada tanto.'}</p>
   <div class="pila" style="margin-top:14px"><button class="boton" data-a="exportar">Guardar una copia</button><label class="boton" style="cursor:pointer">Recuperar una copia<input type="file" accept="application/json,.json" data-c="importar" style="position:absolute;opacity:0;width:1px;height:1px"></label></div>
   <p style="margin-top:20px"><button class="texto peligro" data-a="borrar">Borrar todo</button></p>`;
 }
@@ -246,12 +290,12 @@ async function pantallaEncendida() {
     else { await bloqueo?.release(); bloqueo = null; }
   } catch { /* sin permiso o batería baja: la pantalla sigue su ajuste normal */ }
 }
-document.addEventListener('visibilitychange', () => { pantallaEncendida(); tic(); });
+document.addEventListener('visibilitychange', () => { pantallaEncendida(); tic(); if (document.visibilityState === 'visible') sincronizar(); });
 
 // ---------- Acciones ----------
 function crearRutina() {
   const p = borrador; borrador = null; paso = 0; elegido = null;
-  db.perfil = { ...p, updatedAt: Date.now() }; db.rutina = armarRutina(p); guardar();
+  db.perfil = { ...p, updatedAt: Date.now() }; db.rutina = armarRutina(p); primeraVez = false; guardar();
   navigator.storage?.persist?.(); vista = 'rutina'; pintar(true);
 }
 const avanzar = () => { if (++paso >= PREGUNTAS.length) crearRutina(); else pintar(true); };
@@ -322,15 +366,24 @@ const A = {
   'usar-siempre': d => { const l = db.rutina.dias[ficha.d].ejercicios, plan = prescribir(POR_ID[d.e], db.perfil); plan.series = l[ficha.k].series; l[ficha.k] = plan; db.rutina.updatedAt = Date.now(); guardar(); cerrar(); elegido = null; pintar(); avisar(`Ahora hacés ${POR_ID[d.e].nombre.toLowerCase()}.`); },
   biblioteca: () => abrir(`<h2>Todos los ejercicios</h2>${Object.entries(MUSCULOS).map(([m, t]) => `<details><summary><span class="crece">${t}</span>${ico('baja')}</summary><ul class="lista">${EJERCICIOS.filter(e => e.musculo === m).map(e => `<li><button class="renglon" data-a="ficha" data-e="${e.id}">${mini(e.id)}<span class="crece"><small>${EQUIPOS[e.equipo]}</small>${e.nombre}</span></button></li>`).join('')}</ul></details>`).join('')}${btnCerrar}`),
   'ver-sesion': d => { const s = db.sesiones.find(x => x.id === d.id); abrir(`<h2>${esc(s.nombre)}</h2><p class="suave">${fecha(s.inicio)}, ${duracion(s)} minutos</p><ul class="lista" style="margin-top:14px">${s.items.map(i => `<li style="padding:10px 0"><b>${POR_ID[i.ejId].nombre}</b><br><span class="suave">${i.series.map(x => verSerie(x, POR_ID[i.ejId])).join(', ')}</span>${i.nota ? `<br>${esc(i.nota)}` : ''}</li>`).join('')}</ul>${btnCerrar}<button class="texto peligro" data-a="borrar-sesion" data-id="${esc(s.id)}">Borrar este entrenamiento</button>`); },
-  'borrar-sesion': d => { const i = db.sesiones.findIndex(x => x.id === d.id), [s] = db.sesiones.splice(i, 1); guardar(); cerrar(); pintar(); deshacer = () => { db.sesiones.splice(i, 0, s); guardar(); pintar(); }; avisar('Entrenamiento borrado.', '<button data-a="recuperar">Deshacer</button>'); tAviso = setTimeout(() => $('#aviso').innerHTML = '', 8000); },
+  'borrar-sesion': d => { const i = db.sesiones.findIndex(x => x.id === d.id), [s] = db.sesiones.splice(i, 1); (db.borrados ??= {})[s.id] = Date.now(); guardar(); cerrar(); pintar(); deshacer = () => { delete db.borrados?.[s.id]; s.updatedAt = Date.now(); db.sesiones = [...db.sesiones.filter(x => x.id !== s.id), s].sort((x, y) => x.inicio - y.inicio); guardar(); pintar(); }; avisar('Entrenamiento borrado.', '<button data-a="recuperar">Deshacer</button>'); tAviso = setTimeout(() => $('#aviso').innerHTML = '', 8000); },
   recuperar: () => { deshacer?.(); deshacer = null; avisar('Entrenamiento recuperado.'); },
   exportar: async () => {
     const f = new Date(), nombre = `fierro-${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}-${String(f.getDate()).padStart(2, '0')}.json`, archivo = new File([JSON.stringify(db)], nombre, { type: 'application/json' });
     const u = URL.createObjectURL(archivo), l = Object.assign(document.createElement('a'), { href: u, download: nombre }); l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); avisar('Copia guardada en tus descargas.');
   },
-  borrar: () => abrir('<h2>¿Borrar todo?</h2><p class="suave">Se borran tu rutina y tus entrenamientos de este dispositivo. No se puede deshacer, salvo que tengas una copia.</p><div class="pila" style="margin-top:18px"><button class="boton" data-a="cerrar">No borrar</button><button class="texto peligro" data-a="borrar-si">Borrar todo</button></div>'),
-  'borrar-si': () => { db = vacio(); guardar(); cerrar(); vista = 'hoy'; paso = 0; borrador = null; pintar(true); },
-  'importar-si': () => { db = porImportar; porImportar = null; borrador = null; campos = null; elegido = null; guardar(); cerrar(); vista = 'hoy'; pintar(true); avisar('Copia recuperada.'); },
+  borrar: () => abrir(`<h2>¿Borrar todo?</h2><p class="suave">${nube.cuenta() ? 'Se borran tu rutina y tus entrenamientos de este dispositivo y se cierra la sesión. Lo que ya se sincronizó sigue en tu cuenta.' : 'Se borran tu rutina y tus entrenamientos de este dispositivo. No se puede deshacer, salvo que tengas una copia.'}</p><div class="pila" style="margin-top:18px"><button class="boton" data-a="cerrar">No borrar</button><button class="texto peligro" data-a="borrar-si">Borrar todo</button></div>`),
+  'borrar-si': () => { nube.salir(); huella = ''; db = vacio(); primeraVez = true; guardar(); cerrar(); vista = 'hoy'; paso = 0; borrador = null; pintar(true); },
+  'importar-si': () => {
+    const t = Date.now(); db = porImportar; porImportar = null; delete db.borrados; // cuenta como cambio nuevo: la copia elegida le gana a lo que había en la cuenta
+    db.sesiones.forEach(s => { s.updatedAt = t; }); if (db.rutina) { db.rutina.updatedAt = t; primeraVez = false; }
+    borrador = null; campos = null; elegido = null; guardar(); cerrar(); vista = 'hoy'; pintar(true); avisar('Copia recuperada.'); },
+  cuenta: () => { abrir(`<h2>Entrar a tu cuenta</h2><form id="f-cuenta" class="pila" style="margin-top:14px"><label class="campo">Correo<input type="email" name="correo" autocomplete="username" required value="${esc(nube.cuenta()?.correo)}"></label><label class="campo">Contraseña<input type="password" name="clave" autocomplete="current-password" required></label><p class="suave chico">Al entrar, tu rutina, tus molestias y tus entrenamientos se guardan también en tu cuenta. <a href="privacidad.html">Ver privacidad</a></p><p id="f-error" class="peligro" role="alert"></p><button class="boton principal" type="submit">Entrar</button><button class="boton" type="button" data-a="cerrar">Cancelar</button></form>`); $('#f-cuenta input').focus(); },
+  sincronizar: () => sincronizar(),
+  'elegir-rutina': elegirRutina,
+  'rutina-nube': () => { nube.marcar({ elegir: false }); if (db.rutina) { db.rutina.updatedAt = 1; db.perfil.updatedAt = 1; } guardar(); cerrar(); pintar(); clearTimeout(tSync); sincronizar(); },
+  'rutina-local': () => { nube.marcar({ elegir: false }); if (db.rutina) db.rutina.updatedAt = Date.now(); guardar(); cerrar(); pintar(); clearTimeout(tSync); sincronizar(); },
+  salir: () => { nube.salir(); huella = ''; falla = ''; clearTimeout(tSync); pintar(); avisar('Sesión cerrada. Tus datos siguen en este dispositivo.'); },
   actualizar: () => { recargar = true; nuevoSW?.postMessage('actualizar'); },
 };
 let deshacer = null, porImportar = null, nuevoSW = null, recargar = false;
@@ -344,6 +397,17 @@ document.addEventListener('click', e => {
   if (enSesion()) { audio ??= window.AudioContext && new AudioContext(); if (audio?.state === 'suspended') audio.resume(); }
   A[b.dataset.a]?.(b.dataset);
 });
+document.addEventListener('submit', async e => {
+  if (e.target.id !== 'f-cuenta') return; e.preventDefault();
+  const f = e.target, b = f.querySelector('[type=submit]'), err = $('#f-error'); if (b.disabled) return;
+  b.disabled = true; b.lastChild.textContent = 'Entrando…'; err.textContent = '';
+  try { await nube.entrar(f.correo.value.trim(), f.clave.value); huella = ''; await trasEntrar(); }
+  catch (x) {
+    if (nube.cuenta() && !nube.cuenta().caida && x.codigo !== 'invalid_credentials') { cerrar(); falla = 'Sin conexión. Se sincroniza cuando vuelva.'; if (vista === 'ajustes') pintar(); nube.salir(); avisar('No se pudo completar la conexión. Probá entrar de nuevo.'); return; }
+    err.textContent = x.codigo === 'invalid_credentials' ? 'El correo o la contraseña no coinciden.' : x.codigo === 'email_not_confirmed' ? 'Falta confirmar el correo de esta cuenta.' : x.estado === 429 ? 'Demasiados intentos. Esperá unos minutos.' : 'No se pudo conectar. Revisá internet y probá de nuevo.';
+    b.disabled = false; b.lastChild.textContent = 'Entrar';
+  }
+});
 document.addEventListener('focusin', e => { if (e.target.matches('.rueda input')) e.target.select(); });
 document.addEventListener('input', e => { if (e.target.dataset.k) { leerCampos(); if (e.target.dataset.k === 'kg' && Number.isFinite(campos.kg)) $('#discos').innerHTML = vDiscos(POR_ID[actual().ejId], campos.kg); } });
 document.addEventListener('change', async e => {
@@ -351,7 +415,7 @@ document.addEventListener('change', async e => {
   if (c === 'grafico') { ejGrafico = e.target.value; pintar(); $('#ej').focus(); }
   if (c === 'importar') {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-    try { const d = JSON.parse(await f.text()); if (!valido(d)) throw 0; porImportar = d; abrir(`<h2>¿Recuperar esta copia?</h2><p class="suave">Tiene ${d.sesiones.length} entrenamientos guardados. Reemplaza los datos (${db.sesiones.length} entrenamientos) que hay ahora en este dispositivo.</p><div class="pila" style="margin-top:18px"><button class="boton principal" data-a="importar-si">Recuperar copia</button><button class="boton" data-a="cerrar">Cancelar</button></div>`); }
+    try { const d = JSON.parse(await f.text()); if (!valido(d)) throw 0; porImportar = d; abrir(`<h2>¿Recuperar esta copia?</h2><p class="suave">Tiene ${d.sesiones.length} entrenamientos guardados. Reemplaza los datos (${db.sesiones.length} entrenamientos) que hay ahora en este dispositivo.${nube.cuenta() ? ' Los entrenamientos de tu cuenta que no estén en la copia se vuelven a sumar.' : ''}</p><div class="pila" style="margin-top:18px"><button class="boton principal" data-a="importar-si">Recuperar copia</button><button class="boton" data-a="cerrar">Cancelar</button></div>`); }
     catch { avisar('Ese archivo no es una copia de Fierro. Elegí uno que empiece con “fierro-”.'); }
   }
 });
@@ -359,6 +423,7 @@ document.addEventListener('change', async e => {
 document.body.insertAdjacentHTML('afterbegin', DEFS);
 if (db.activa) vista = 'sesion';
 pintar();
+sincronizar();
 if (danado) avisar('No se pudieron leer tus datos guardados. Recuperá una copia desde Ajustes.');
 
 if ('serviceWorker' in navigator) {

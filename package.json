@@ -1,1 +1,1 @@
-{ "name": "fierro", "private": true, "type": "module", "scripts": { "test": "node pruebas/reglas.test.js" } }
+{ "name": "fierro", "private": true, "type": "module", "scripts": { "test": "node pruebas/reglas.test.js && node pruebas/nube.test.js" } }
