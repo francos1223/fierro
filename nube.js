@@ -3,9 +3,12 @@
 const URL_BASE = 'https://yebhziheiwvokokmrfrf.supabase.co';
 const LLAVE = 'sb_publishable_d6Tgo_N2XuazISZMVYo0lg_NFGOZPpn'; // pública a propósito: el acceso lo controla la base (ver supabase/registros.sql)
 const CLAVE = 'fierro.cuenta';
+export const SITIO = 'https://francos1223.github.io/fierro/'; // los links siempre apuntan a la app publicada
 
 export const cuenta = () => { try { return JSON.parse(localStorage.getItem(CLAVE)); } catch { return null; } };
 const anotar = c => c ? localStorage.setItem(CLAVE, JSON.stringify(c)) : localStorage.removeItem(CLAVE);
+// Cuentas guardadas por versiones anteriores: no tenían id. Sale del token, sin red.
+export function completarId() { const c = cuenta(); if (c && !c.id) try { anotar({ ...c, id: JSON.parse(atob(c.acceso.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub }); } catch { /* se completa al renovar el token */ } }
 export const marcar = x => { const c = cuenta(); if (c) anotar({ ...c, ...x }); };
 
 // ---------- Comparar y unir (puro) ----------
@@ -48,7 +51,7 @@ async function pedir(ruta, op = {}, acceso) {
   if (!r.ok) throw Object.assign(new Error(d?.msg || d?.message || 'Error ' + r.status), { estado: r.status, codigo: d?.error_code || d?.code });
   return d;
 }
-const tarjeta = d => ({ correo: d.user.email, acceso: d.access_token, refresco: d.refresh_token, vence: Date.now() + d.expires_in * 1000 });
+const tarjeta = d => ({ id: d.user.id, admin: d.user.app_metadata?.admin === true, correo: d.user.email, acceso: d.access_token, refresco: d.refresh_token, vence: Date.now() + d.expires_in * 1000 });
 export async function entrar(email, password) {
   const d = await pedir('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email, password }) });
   anotar(tarjeta(d));
@@ -59,12 +62,16 @@ export async function salir() {
 }
 async function acceso() {
   const c = cuenta(); if (!c || c.caida) throw Object.assign(new Error('Sin sesión'), { estado: 401 });
-  if (c.vence - Date.now() > 60000) return c.acceso;
+  if (c.vence - Date.now() > 60000 && c.admin !== undefined) return c.acceso;
   try {
     const n = tarjeta(await pedir('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: c.refresco }) }));
-    marcar(n); return n.acceso;
-  } catch (e) { if ([400, 401, 403].includes(e.estado)) marcar({ caida: true }); throw e; }
+    if (cuenta()?.refresco === c.refresco) marcar(n); // si mientras tanto entró otra persona, no se pisa su sesión
+    return n.acceso;
+  } catch (e) { if ([400, 401, 403].includes(e.estado) && cuenta()?.refresco === c.refresco) marcar({ caida: true }); throw e; }
 }
+// Invitaciones, contraseña nueva y borrado de cuenta: las resuelve la función "cuentas" (ver supabase/functions/cuentas).
+export const conLink = (accion, datos) => pedir('/functions/v1/cuentas', { method: 'POST', body: JSON.stringify({ ...datos, accion }) });
+export const conSesion = async (accion, datos) => pedir('/functions/v1/cuentas', { method: 'POST', body: JSON.stringify({ ...datos, accion }) }, await acceso());
 async function remoto(tok) {
   const m = {}, paso = 1000;
   for (let i = 0; ; i += paso) {
@@ -83,11 +90,13 @@ export async function rutinaDistinta(db) {
 }
 // leer() devuelve siempre los datos actuales: pueden cambiar mientras se espera a la red.
 export async function sincronizar(leer, valido) {
-  const tok = await acceso(), m = await remoto(tok), local = indice(leer());
+  const id = cuenta()?.id, tok = await acceso();
+  const misma = x => { if (!cuenta() || (id && cuenta().id !== id)) throw new Error('Cambió la cuenta'); return x; }; // nunca mezclar datos de dos personas
+  const m = misma(await remoto(tok)), local = indice(leer());
   let cambios = 0;
-  for (const ids of lotes(Object.keys(m).filter(i => m[i] > (local[i] || 0)), 40)) cambios += unir(leer(), await traer(ids, tok), valido);
+  for (const ids of lotes(Object.keys(m).filter(i => m[i] > (local[i] || 0)), 40)) { const filas = misma(await traer(ids, tok)); cambios += unir(leer(), filas, valido); }
   const db = leer(), subir = Object.entries(indice(db)).filter(([i, t]) => t > (m[i] || 0)).map(([i]) => fila(db, i));
-  for (const l of lotes(subir, 50)) await pedir('/rest/v1/registros?on_conflict=user_id,id', { method: 'POST', body: JSON.stringify(l), headers: { prefer: 'resolution=merge-duplicates,return=minimal' } }, tok);
+  for (const l of lotes(subir, 50)) misma(await pedir('/rest/v1/registros?on_conflict=user_id,id', { method: 'POST', body: JSON.stringify(l), headers: { prefer: 'resolution=merge-duplicates,return=minimal' } }, tok));
   marcar({ ultima: Date.now() });
   return cambios;
 }

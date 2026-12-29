@@ -9,7 +9,7 @@ globalThis.fetch = async (u, o) => {
   if (!red) throw new TypeError('sin red'); pedidos++; const url = new URL(u), q = url.searchParams, b = o.body && JSON.parse(o.body);
   if (url.pathname.endsWith('/token')) {
     if (q.get('grant_type') === 'password' ? b.password !== 'x' : vencido) return resp({ error_code: q.get('grant_type') === 'password' ? 'invalid_credentials' : 'refresh_token_not_found' }, 400);
-    return resp({ user: { email: b.email || 'a@b' }, access_token: 't', refresh_token: 'r', expires_in: 3600 });
+    return resp({ user: { id: 'id-' + (b.email || 'a@b'), email: b.email || 'a@b' }, access_token: 't', refresh_token: 'r', expires_in: 3600 });
   }
   assert.equal(o.headers.authorization, 'Bearer t');
   if (o.method === 'POST') { for (const f of b) { const v = tabla.get(f.id); assert(f.ts > 0); if (!v || f.ts > v.ts) tabla.set(f.id, structuredClone(f)); } return new Response(null, { status: 201 }); }
@@ -47,6 +47,12 @@ tabla.set('rota', { id: 'rota', ts: 9999, datos: { id: 'rota' } }); await sync('
 for (let i = 0; i < 1100; i++) tabla.set('z' + i, { id: 'z' + i, ts: 10001 + i, datos: ses('z' + i, 10000 + i) }); await sync('compu'); assert.equal(D.compu.sesiones.length, 1105);
 // rutina distinta en un dispositivo que se conecta
 D.nuevo = { ...nuevo(), perfil, rutina: rut(1) }; quien = 'nuevo'; await n.entrar('a@b', 'x'); assert(await n.rutinaDistinta(D.nuevo)); D.nuevo.rutina = null; assert.equal(await n.rutinaDistinta(D.nuevo), null);
+// otra persona entra mientras baja la sincronización anterior: no se mezcla nada
+D.otra = nuevo(); D.otra.sesiones = [ses('mia', 5)]; quien = 'otra'; await n.entrar('a@b', 'x'); await sync('otra').catch(() => {});
+D.otra = nuevo(); let entrada; alTraer = () => { alTraer = null; entrada = n.entrar('c@d', 'x'); }; const antes = tabla.size;
+await assert.rejects(sync('otra'), /Cambió la cuenta/); await entrada; assert.equal(D.otra.sesiones.length, 0); assert.equal(tabla.size, antes); assert.equal(n.cuenta().correo, 'c@d');
+// cuenta guardada por una versión anterior: el id sale del token
+localStorage.setItem('fierro.cuenta', JSON.stringify({ correo: 'v', acceso: `x.${btoa(JSON.stringify({ sub: 'viejo' }))}.y` })); n.completarId(); assert.equal(n.cuenta().id, 'viejo');
 // sesión vencida
 vencido = true; quien = 'celu'; n.marcar({ vence: 0 }); await assert.rejects(sync('celu')); assert(n.cuenta().caida); assert.equal(ids('celu'), 'a,b,c,d,e');
 console.log('OK: sincronización entre dos dispositivos');

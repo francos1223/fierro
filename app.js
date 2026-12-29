@@ -4,7 +4,7 @@ import { figura, mini, DEFS } from './figura.js';
 import { demo, animar } from './demo.js';
 import * as nube from './nube.js';
 
-const CLAVE = 'fierro.v1', $ = s => document.querySelector(s);
+const CLAVE = 'fierro.v1', DE = 'fierro.de', TEXTOS = '2026-12-28', $ = s => document.querySelector(s);
 const app = $('#app'), nav = $('#nav'), hoja = $('#hoja');
 const TIPOS = { completo: 'Cuerpo completo', torso: 'Torso', pierna: 'Piernas', empuje: 'Empuje', tiron: 'Tirón' };
 const PERFIL0 = { objetivo: null, nivel: null, dias: 3, tiempo: null, lugar: null, molestias: [], prioridad: '' };
@@ -40,12 +40,25 @@ function leer() {
   return vacio();
 }
 let db = leer();
+nube.completarId();
+if (nube.cuenta()?.id && !localStorage.getItem(DE)) localStorage.setItem(DE, nube.cuenta().id);
+// Si en este dispositivo había datos de otra persona, se apartan sin borrarlos y no se suben a esta cuenta.
+function separar() {
+  const id = nube.cuenta().id, de = localStorage.getItem(DE);
+  if (de && de !== id) {
+    localStorage.setItem(`${CLAVE}.${de}`, JSON.stringify(db));
+    const mio = localStorage.getItem(`${CLAVE}.${id}`); if (mio) localStorage.setItem(CLAVE, mio); else localStorage.removeItem(CLAVE);
+    localStorage.removeItem(`${CLAVE}.${id}`); db = leer();
+    vista = 'hoy'; paso = 0; campos = null; elegido = null; ejGrafico = null; mes = null; primeraVez = !db.rutina;
+  }
+  borrador = null; localStorage.setItem(DE, id);
+}
 function guardar() {
   try { localStorage.setItem(CLAVE, JSON.stringify(db)); }
   catch { avisar('No se pudo guardar. Liberá espacio en el celular.'); }
   programar();
 }
-window.addEventListener('storage', e => { if (e.key === CLAVE) { db = leer(); pintar(); } });
+window.addEventListener('storage', e => { if (e.key === CLAVE || (e.key === 'fierro.cuenta' && !e.newValue !== !e.oldValue)) { db = leer(); if (!db.rutina) borrador = null; pintar(); } });
 
 // ---------- Sincronización ----------
 let tSync, sincronizando = false, otraVez = false, huella = '', falla = '';
@@ -76,9 +89,10 @@ function textoNube() {
 }
 const estadoNube = () => { const e = $('#nube-estado'); if (e && nube.cuenta()) e.textContent = textoNube(); };
 async function trasEntrar() {
-  if (await nube.rutinaDistinta(db)) { nube.marcar({ elegir: true }); elegirRutina(); if (vista === 'ajustes') pintar(); return; }
-  cerrar(); avisar('Cuenta conectada.'); if (vista === 'ajustes' && !borrador) pintar();
-  await sincronizar();
+  huella = ''; falla = ''; separar();
+  if (await nube.rutinaDistinta(db)) { nube.marcar({ elegir: true }); pintar(); elegirRutina(); return; }
+  await sincronizar(); // antes de mostrar nada: si la cuenta ya tiene rutina, no se vuelve a preguntar
+  cerrar(); pintar(true); avisar('Cuenta conectada.');
 }
 const elegirRutina = () => abrir('<h2>¿Qué rutina querés usar?</h2><p class="suave">La de tu cuenta es distinta de la de este dispositivo. Los entrenamientos de los dos se suman, elijas la que elijas.</p><div class="pila" style="margin-top:18px"><button class="boton" data-a="rutina-nube">La de mi cuenta</button><button class="boton" data-a="rutina-local">La de este dispositivo</button></div>');
 addEventListener('online', () => sincronizar());
@@ -107,10 +121,14 @@ hoja.addEventListener('click', e => { if (e.target === hoja) cerrar(); });
 
 // ---------- Estado de pantalla ----------
 let vista = 'hoy', paso = 0, borrador = null, elegido = null, ejGrafico = null, mes = null, discoNuevo = false, campos = null, primeraVez = !db.rutina;
-const enSesion = () => vista === 'sesion' && db.activa;
+const enSesion = () => vista === 'sesion' && db.activa && nube.cuenta();
 
 const PIE = '<footer class="pie"><a href="privacidad.html">Privacidad</a><a href="terminos.html">Términos</a></footer>';
 function pintar(arriba) {
+  if (!nube.cuenta()) { // sin cuenta no se entra; con cuenta, la app sigue andando aunque no haya red
+    app.className = 'sin-nav'; app.innerHTML = vPuerta() + PIE; encender(app); nav.hidden = true; nav.innerHTML = '';
+    if (arriba) scrollTo(0, 0); pantallaEncendida(); return;
+  }
   if (!db.rutina && !borrador) borrador = { ...PERFIL0, ...db.perfil };
   if (vista === 'sesion' && !db.activa) vista = 'hoy';
   const pregunta = !!borrador, sinNav = pregunta || vista === 'sesion' || vista === 'resumen';
@@ -125,13 +143,52 @@ function pintar(arriba) {
   tic(); pantallaEncendida();
 }
 
+// ---------- Entrada ----------
+const enlace = () => { const m = location.hash.match(/^#(invitacion|clave)=([\w-]{43})$/); return m && { tipo: m[1], codigo: m[2] }; };
+const soltarEnlace = () => history.replaceState(null, '', location.pathname + location.search);
+function vPuerta() {
+  const l = enlace(), datos = db.rutina || db.sesiones.length;
+  return `<div class="puerta"><img class="logo" src="iconos/logo.webp" width="84" height="84" alt="Fierro">
+  <h1>${!l ? 'Entrá a Fierro' : l.tipo === 'clave' ? 'Elegí una contraseña nueva' : 'Te invitaron a Fierro'}</h1>
+  <p class="suave">${!l ? 'Fierro es por invitación. Si todavía no tenés cuenta, pedile un link a quien te la recomendó.' : l.tipo === 'clave' ? 'Este link sirve una sola vez.' : 'Te arma la rutina de gimnasio, te guía en cada serie y registra tu progreso. Primero, creá tu cuenta.'}</p>
+  <div class="pila">${l ? `<button class="boton principal" data-a="usar-enlace">${l.tipo === 'clave' ? 'Elegir contraseña' : 'Crear mi cuenta'}</button><button class="boton" data-a="cuenta">Ya tengo cuenta</button>` : '<button class="boton principal" data-a="cuenta">Entrar</button>'}</div>
+  ${datos ? '<p class="suave chico">En este dispositivo hay entrenamientos guardados. No se borraron: vuelven a aparecer cuando entres.</p><button class="texto" data-a="exportar">Guardar una copia</button>' : ''}</div>`;
+}
+const campoClave = '<label class="campo">Contraseña nueva<input type="password" name="clave" autocomplete="new-password" minlength="8" maxlength="72" required></label><label class="tilde"><input type="checkbox" data-c="ver-clave"><span>Mostrar contraseña</span></label>';
+const formAlta = () => abrir(`<h2>Crear mi cuenta</h2><form id="f-alta" class="pila" style="margin-top:14px"><label class="campo">Correo<input type="email" name="correo" autocomplete="username" maxlength="254" required></label>${campoClave}<p class="suave chico">Usá al menos 8 caracteres.</p><label class="tilde"><input type="checkbox" name="acepto" required><span>Tengo 18 años o más, acepto los <a href="terminos.html" target="_blank">Términos</a> y la <a href="privacidad.html" target="_blank">Privacidad</a>, y que se guarden las molestias físicas que indique.</span></label><p id="f-error" class="peligro" role="alert"></p><button class="boton principal" type="submit">Crear cuenta</button><button class="boton" type="button" data-a="cerrar">Cancelar</button></form>`);
+const formClave = () => abrir(`<h2>Contraseña nueva</h2><form id="f-clave" class="pila" style="margin-top:14px">${campoClave}<p class="suave chico">Usá al menos 8 caracteres.</p><p id="f-error" class="peligro" role="alert"></p><button class="boton principal" type="submit">Guardar contraseña</button><button class="boton" type="button" data-a="cerrar">Cancelar</button></form>`);
+const FALLAS = { link_invalido: 'Este link ya se usó, venció o fue anulado. Pedí uno nuevo.', correo_en_uso: 'Ya hay una cuenta con ese correo. Cancelá y tocá «Ya tengo cuenta».', correo_invalido: 'Revisá el correo: parece que está mal escrito.', clave_invalida: 'Esa contraseña no sirve. Usá al menos 8 caracteres y evitá las más comunes.', falta_aceptar: 'Para crear la cuenta tenés que aceptar los Términos y la Privacidad.', sin_permiso: 'Esta cuenta no puede hacer eso.', sin_sesion: 'La sesión se cerró. Volvé a entrar.', invalid_credentials: 'El correo o la contraseña no coinciden.', email_not_confirmed: 'Falta confirmar el correo de esta cuenta.' };
+const porque = x => FALLAS[x.codigo] || (x.estado === 429 ? 'Demasiados intentos. Esperá unos minutos.' : x.estado === 401 ? FALLAS.sin_sesion : x.estado ? 'Algo falló de nuestro lado. Probá de nuevo en un rato.' : 'No se pudo conectar. Revisá internet y probá de nuevo.');
+const aviso = (t, p, boton = '') => abrir(`<h2>${t}</h2><p class="suave">${p}</p><div class="pila" style="margin-top:18px">${boton}<button class="boton" data-a="cerrar">Cerrar</button></div>`);
+function enlaceConSesion() { // alguien ya entró en este dispositivo: no se crea otra cuenta encima
+  const l = enlace(); if (!l || !nube.cuenta()) return;
+  abrir(`<h2>Ya hay una cuenta abierta</h2><p class="suave">En este dispositivo entró ${esc(nube.cuenta().correo)}. Para usar el link, primero cerrá esa sesión. Sus datos quedan guardados aparte.</p><div class="pila" style="margin-top:18px"><button class="boton" data-a="enlace-no">Seguir con esta cuenta</button><button class="texto" data-a="salir">Cerrar sesión y usar el link</button></div>`);
+}
+addEventListener('hashchange', () => { if (!enlace()) return; if (nube.cuenta()) enlaceConSesion(); else { cerrar(); pintar(true); } });
+
+// ---------- Invitaciones (solo quien administra) ----------
+const cuando = t => new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(t));
+let porCompartir = null;
+function mostrarLink(tipo, { codigo, vence }, nombre) {
+  const url = `${nube.SITIO}#${tipo}=${codigo}`;
+  porCompartir = { url, text: tipo === 'clave' ? 'Con este link elegís una contraseña nueva para Fierro:' : 'Te invito a Fierro, la app que te arma la rutina de gimnasio. Creá tu cuenta con este link:' };
+  abrir(`<h2>${tipo === 'clave' ? 'Link para cambiar la contraseña' : `Invitación para ${esc(nombre)}`}</h2><p class="suave">Sirve una sola vez y vence el ${cuando(vence)}. Mandáselo solo a esa persona. No se vuelve a mostrar: si lo perdés, generá otro.</p><label class="campo" style="margin-top:14px">Link<input id="link" readonly value="${esc(url)}"></label><div class="pila" style="margin-top:14px"><button class="boton principal" data-a="compartir-link">${navigator.share ? 'Compartir' : 'Copiar link'}</button><button class="boton" data-a="cerrar">Listo</button></div>`);
+}
+async function verPersonas() {
+  abrir(`<h2>Personas</h2><p class="suave" role="status">Cargando…</p>${btnCerrar}`);
+  try {
+    const { pendientes, personas } = await nube.conSesion('personas'); if (!hoja.open) return;
+    abrir(`<h2>Personas</h2>${pendientes.length ? `<h3>Invitaciones sin usar</h3><ul class="lista">${pendientes.map(i => `<li class="fila entre"><span class="crece">${esc(i.nombre)}<br><span class="suave chico">Vence el ${cuando(i.vence)}</span></span><button class="texto peligro" data-a="anular" data-id="${esc(i.id)}" aria-label="Anular la invitación de ${esc(i.nombre)}">Anular</button></li>`).join('')}</ul>` : ''}<h3>Con cuenta</h3><ul class="lista">${personas.map(p => `<li class="fila entre"><span class="crece">${esc(p.nombre || p.correo)}<br><span class="suave chico">${p.admin ? 'Administra Fierro' : p.nombre ? esc(p.correo) : ''}</span></span>${p.admin ? '' : `<button class="texto" data-a="link-clave" data-id="${esc(p.id)}" aria-label="Link de contraseña nueva para ${esc(p.nombre || p.correo)}">Nueva contraseña</button>`}</li>`).join('')}</ul>${btnCerrar}`);
+  } catch (x) { if (hoja.open) aviso('Personas', porque(x)); }
+}
+
 function vPregunta() {
   const q = PREGUNTAS[paso], v = borrador[q.clave];
   return `<div class="avance" role="img" aria-label="Pregunta ${paso + 1} de ${PREGUNTAS.length}">${PREGUNTAS.map((_, i) => `<i class="${i <= paso ? 'hecho' : ''}"></i>`).join('')}</div>
   ${paso || db.rutina ? '' : '<img class="logo" src="iconos/logo.webp" width="84" height="84" alt="Fierro">'}<h1>${q.titulo}</h1>${q.ayuda ? `<p class="suave" style="margin-top:8px">${q.ayuda}</p>` : ''}
   <div class="opciones">${q.opciones.map(([k, t, s], i) => `<button class="opcion" data-a="responder" data-i="${i}" aria-pressed="${q.varias ? v.includes(k) : v === k}"><span><b>${t}</b>${s ? `<span>${s}</span>` : ''}</span><span class="punto">${ico('check')}</span></button>`).join('')}</div>
   ${q.varias ? `<button class="boton principal" data-a="seguir">${v.length ? 'Seguir' : 'No me molesta nada'}</button>` : ''}
-  <div class="fila entre">${paso ? '<button class="texto" data-a="atras">Volver</button>' : primeraVez && !nube.cuenta() ? '<button class="texto" data-a="cuenta">Ya tengo cuenta</button>' : '<span></span>'}${db.rutina ? '<button class="texto" data-a="cancelar">Cancelar</button>' : ''}</div>`;
+  <div class="fila entre">${paso ? '<button class="texto" data-a="atras">Volver</button>' : '<span></span>'}${db.rutina ? '<button class="texto" data-a="cancelar">Cancelar</button>' : ''}</div>`;
 }
 
 const barraSemana = (hechas, total) => `<div class="semana" role="img" aria-label="${hechas.length} de ${total} entrenamientos esta semana">${Array.from({ length: Math.max(total, hechas.length) }, (_, i) => `<i class="${i < hechas.length ? 'hecho' : ''} ${discoNuevo && i === hechas.length - 1 ? 'nuevo' : ''}"></i>`).join('')}</div>`;
@@ -200,16 +257,15 @@ function grafico(id) {
 
 function vCuenta() {
   const c = nube.cuenta();
-  if (!c) return '<h2>Tu cuenta</h2><p class="suave">Entrá para ver lo mismo en el celular y en la computadora.</p><button class="boton" style="margin-top:14px" data-a="cuenta">Entrar</button>';
-  return `<h2>Tu cuenta</h2><p>${esc(c.correo)}</p><p class="suave" id="nube-estado" role="status">${textoNube()}</p><div class="pila" style="margin-top:14px">${c.caida ? '<button class="boton" data-a="cuenta">Volver a entrar</button>' : c.elegir ? '<button class="boton" data-a="elegir-rutina">Elegir rutina</button>' : '<button class="boton" data-a="sincronizar">Sincronizar ahora</button>'}</div><button class="texto" data-a="salir">Cerrar sesión</button>`;
+  return `<h2>Tu cuenta</h2><p>${esc(c.correo)}</p><p class="suave" id="nube-estado" role="status">${textoNube()}</p><div class="pila" style="margin-top:14px">${c.caida ? '<button class="boton" data-a="cuenta">Volver a entrar</button>' : c.elegir ? '<button class="boton" data-a="elegir-rutina">Elegir rutina</button>' : '<button class="boton" data-a="sincronizar">Sincronizar ahora</button>'}</div><button class="texto" data-a="salir">Cerrar sesión</button>${c.admin ? '<h2>Invitar</h2><p class="suave">Generá un link para que un conocido cree su cuenta. Cada persona ve solo sus datos.</p><div class="pila" style="margin-top:14px"><button class="boton" data-a="invitar">Invitar a alguien</button><button class="boton" data-a="personas">Ver personas</button></div>' : ''}`;
 }
 function vAjustes() {
   const p = db.perfil;
   return `<h1>Ajustes</h1><h2>Tus respuestas</h2><ul class="lista">${PREGUNTAS.map((q, i) => { const v = p[q.clave]; const t = q.varias ? (v.length ? q.opciones.filter(o => v.includes(o[0])).map(o => o[1]).join(', ') : 'Ninguna') : q.opciones.find(o => o[0] === v)[1]; return `<li class="fila entre" style="min-height:52px"><span class="suave">${['Objetivo', 'Experiencia', 'Días por semana', 'Tiempo por día', 'Equipo', 'Molestias', 'Prioridad'][i]}</span><span style="text-align:right">${t}</span></li>`; }).join('')}</ul>
   <button class="boton" style="margin-top:14px" data-a="rehacer">Cambiar mis respuestas</button>
-  ${vCuenta()}<h2>Tus datos</h2><p class="suave">${nube.cuenta() ? 'Se guardan en este dispositivo y en tu cuenta. Igual podés bajar una copia.' : 'Se guardan solo en este dispositivo. Si borrás los datos del navegador o cambiás de celular, se pierden: bajá una copia cada tanto.'}</p>
+  ${vCuenta()}<h2>Tus datos</h2><p class="suave">Se guardan en este dispositivo y en tu cuenta. Igual podés bajar una copia.</p>
   <div class="pila" style="margin-top:14px"><button class="boton" data-a="exportar">Guardar una copia</button><label class="boton" style="cursor:pointer">Recuperar una copia<input type="file" accept="application/json,.json" data-c="importar" style="position:absolute;opacity:0;width:1px;height:1px"></label></div>
-  <p style="margin-top:20px"><button class="texto peligro" data-a="borrar">Borrar todo</button></p>`;
+  <p style="margin-top:20px"><button class="texto peligro" data-a="borrar">Borrar todo de este dispositivo</button></p>${nube.cuenta().admin ? '' : '<p><button class="texto peligro" data-a="borrar-cuenta">Borrar mi cuenta</button></p>'}`;
 }
 
 // ---------- Entrenamiento ----------
@@ -372,18 +428,35 @@ const A = {
     const f = new Date(), nombre = `fierro-${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}-${String(f.getDate()).padStart(2, '0')}.json`, archivo = new File([JSON.stringify(db)], nombre, { type: 'application/json' });
     const u = URL.createObjectURL(archivo), l = Object.assign(document.createElement('a'), { href: u, download: nombre }); l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); avisar('Copia guardada en tus descargas.');
   },
-  borrar: () => abrir(`<h2>¿Borrar todo?</h2><p class="suave">${nube.cuenta() ? 'Se borran tu rutina y tus entrenamientos de este dispositivo y se cierra la sesión. Lo que ya se sincronizó sigue en tu cuenta.' : 'Se borran tu rutina y tus entrenamientos de este dispositivo. No se puede deshacer, salvo que tengas una copia.'}</p><div class="pila" style="margin-top:18px"><button class="boton" data-a="cerrar">No borrar</button><button class="texto peligro" data-a="borrar-si">Borrar todo</button></div>`),
-  'borrar-si': () => { nube.salir(); huella = ''; db = vacio(); primeraVez = true; guardar(); cerrar(); vista = 'hoy'; paso = 0; borrador = null; pintar(true); },
+  borrar: () => abrir(`<h2>¿Borrar todo?</h2><p class="suave">Se borran tu rutina y tus entrenamientos de este dispositivo y se cierra la sesión. Lo que ya se sincronizó sigue en tu cuenta.</p><div class="pila" style="margin-top:18px"><button class="boton" data-a="cerrar">No borrar</button><button class="texto peligro" data-a="borrar-si">Borrar todo</button></div>`),
+  'borrar-cuenta': () => abrir('<h2>¿Borrar tu cuenta?</h2><p class="suave">Se borran para siempre tu correo, tu rutina y todos tus entrenamientos, de tu cuenta y de este dispositivo. Para volver a usar Fierro vas a necesitar otra invitación.</p><p id="f-error" class="peligro" role="alert"></p><div class="pila" style="margin-top:18px"><button class="boton" data-a="cerrar">No borrar</button><button class="boton" data-a="exportar">Guardar una copia antes</button><button class="texto peligro" data-a="borrar-cuenta-si">Borrar mi cuenta</button></div>'),
+  'borrar-cuenta-si': async (d, b) => { if (b.disabled) return; b.disabled = true; try { await nube.conSesion('borrar'); A['borrar-si'](); avisar('Tu cuenta y tus datos se borraron.'); } catch (x) { b.disabled = false; const e = $('#f-error'); if (e) e.textContent = porque(x); } },
+  'usar-enlace': async (d, b) => {
+    const l = enlace(); if (!l || b.disabled) return; b.disabled = true;
+    try { const { tipo } = await nube.conLink('ver', { codigo: l.codigo }); tipo === 'clave' ? formClave() : formAlta(); $('#hoja input').focus(); }
+    catch (x) { aviso('No se pudo usar el link', porque(x)); }
+    b.disabled = false;
+  },
+  'enlace-no': () => { soltarEnlace(); cerrar(); },
+  invitar: () => { abrir('<h2>Invitar a alguien</h2><form id="f-invitar" class="pila" style="margin-top:14px"><label class="campo">¿Para quién es?<input name="nombre" maxlength="40" autocomplete="off" required></label><p class="suave chico">Lo ves solo vos, para reconocer cada invitación.</p><p id="f-error" class="peligro" role="alert"></p><button class="boton principal" type="submit">Generar link</button><button class="boton" type="button" data-a="cerrar">Cancelar</button></form>'); $('#f-invitar input').focus(); },
+  personas: verPersonas,
+  anular: async (d, b) => { if (b.disabled) return; b.disabled = true; try { await nube.conSesion('anular', { id: d.id }); await verPersonas(); avisar('Invitación anulada.'); } catch (x) { aviso('No se pudo anular', porque(x)); } },
+  'link-clave': async (d, b) => { if (b.disabled) return; b.disabled = true; try { mostrarLink('clave', await nube.conSesion('clave', { id: d.id })); } catch (x) { aviso('No se pudo generar el link', porque(x)); } },
+  'compartir-link': async () => {
+    if (navigator.share) { try { return await navigator.share(porCompartir); } catch (x) { if (x.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(`${porCompartir.text} ${porCompartir.url}`); avisar('Link copiado.'); } catch { $('#link').select(); avisar('Copiá el link seleccionado.'); }
+  },
+  'borrar-si': () => { nube.salir(); localStorage.removeItem(DE); huella = ''; db = vacio(); primeraVez = true; guardar(); cerrar(); vista = 'hoy'; paso = 0; borrador = null; pintar(true); },
   'importar-si': () => {
     const t = Date.now(); db = porImportar; porImportar = null; delete db.borrados; // cuenta como cambio nuevo: la copia elegida le gana a lo que había en la cuenta
     db.sesiones.forEach(s => { s.updatedAt = t; }); if (db.rutina) { db.rutina.updatedAt = t; primeraVez = false; }
     borrador = null; campos = null; elegido = null; guardar(); cerrar(); vista = 'hoy'; pintar(true); avisar('Copia recuperada.'); },
-  cuenta: () => { abrir(`<h2>Entrar a tu cuenta</h2><form id="f-cuenta" class="pila" style="margin-top:14px"><label class="campo">Correo<input type="email" name="correo" autocomplete="username" required value="${esc(nube.cuenta()?.correo)}"></label><label class="campo">Contraseña<input type="password" name="clave" autocomplete="current-password" required></label><p class="suave chico">Al entrar, tu rutina, tus molestias y tus entrenamientos se guardan también en tu cuenta. <a href="privacidad.html">Ver privacidad</a></p><p id="f-error" class="peligro" role="alert"></p><button class="boton principal" type="submit">Entrar</button><button class="boton" type="button" data-a="cerrar">Cancelar</button></form>`); $('#f-cuenta input').focus(); },
+  cuenta: () => { abrir(`<h2>Entrar a tu cuenta</h2><form id="f-cuenta" class="pila" style="margin-top:14px"><label class="campo">Correo<input type="email" name="correo" autocomplete="username" required value="${esc(nube.cuenta()?.correo)}"></label><label class="campo">Contraseña<input type="password" name="clave" autocomplete="current-password" required></label><p class="suave chico">Al entrar, tu rutina, tus molestias y tus entrenamientos se guardan también en tu cuenta. <a href="privacidad.html">Ver privacidad</a></p><p class="suave chico">¿Olvidaste la contraseña? Pedile un link nuevo a quien te invitó.</p><p id="f-error" class="peligro" role="alert"></p><button class="boton principal" type="submit">Entrar</button><button class="boton" type="button" data-a="cerrar">Cancelar</button></form>`); $('#f-cuenta input').focus(); },
   sincronizar: () => sincronizar(),
   'elegir-rutina': elegirRutina,
   'rutina-nube': () => { nube.marcar({ elegir: false }); if (db.rutina) { db.rutina.updatedAt = 1; db.perfil.updatedAt = 1; } guardar(); cerrar(); pintar(); clearTimeout(tSync); sincronizar(); },
   'rutina-local': () => { nube.marcar({ elegir: false }); if (db.rutina) db.rutina.updatedAt = Date.now(); guardar(); cerrar(); pintar(); clearTimeout(tSync); sincronizar(); },
-  salir: () => { nube.salir(); huella = ''; falla = ''; clearTimeout(tSync); pintar(); avisar('Sesión cerrada. Tus datos siguen en este dispositivo.'); },
+  salir: () => { nube.salir(); huella = ''; falla = ''; clearTimeout(tSync); cerrar(); pintar(true); avisar('Sesión cerrada. Tus datos siguen en este dispositivo.'); },
   actualizar: () => { recargar = true; nuevoSW?.postMessage('actualizar'); },
 };
 let deshacer = null, porImportar = null, nuevoSW = null, recargar = false;
@@ -395,17 +468,22 @@ function mover(k, s) {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-a]'); if (!b) return;
   if (enSesion()) { audio ??= window.AudioContext && new AudioContext(); if (audio?.state === 'suspended') audio.resume(); }
-  A[b.dataset.a]?.(b.dataset);
+  A[b.dataset.a]?.(b.dataset, b);
 });
 document.addEventListener('submit', async e => {
-  if (e.target.id !== 'f-cuenta') return; e.preventDefault();
-  const f = e.target, b = f.querySelector('[type=submit]'), err = $('#f-error'); if (b.disabled) return;
-  b.disabled = true; b.lastChild.textContent = 'Entrando…'; err.textContent = '';
-  try { await nube.entrar(f.correo.value.trim(), f.clave.value); huella = ''; await trasEntrar(); }
-  catch (x) {
-    if (nube.cuenta() && !nube.cuenta().caida && x.codigo !== 'invalid_credentials') { cerrar(); falla = 'Sin conexión. Se sincroniza cuando vuelva.'; if (vista === 'ajustes') pintar(); nube.salir(); avisar('No se pudo completar la conexión. Probá entrar de nuevo.'); return; }
-    err.textContent = x.codigo === 'invalid_credentials' ? 'El correo o la contraseña no coinciden.' : x.codigo === 'email_not_confirmed' ? 'Falta confirmar el correo de esta cuenta.' : x.estado === 429 ? 'Demasiados intentos. Esperá unos minutos.' : 'No se pudo conectar. Revisá internet y probá de nuevo.';
-    b.disabled = false; b.lastChild.textContent = 'Entrar';
+  const f = e.target; if (!['f-cuenta', 'f-alta', 'f-clave', 'f-invitar'].includes(f.id)) return; e.preventDefault();
+  const b = f.querySelector('[type=submit]'), err = $('#f-error'), texto = b.lastChild.textContent; if (b.disabled) return;
+  b.disabled = true; b.lastChild.textContent = 'Un momento…'; err.textContent = '';
+  let entro = false, creada = false;
+  try {
+    if (f.id === 'f-invitar') { const nombre = f.nombre.value.trim(); return mostrarLink('invitacion', await nube.conSesion('invitar', { nombre }), nombre); }
+    let correo = f.correo?.value.trim();
+    if (f.id !== 'f-cuenta') { ({ correo } = await nube.conLink('canjear', { codigo: enlace()?.codigo, correo, clave: f.clave.value, acepto: f.acepto?.checked, textos: TEXTOS })); creada = true; soltarEnlace(); }
+    await nube.entrar(correo, f.clave.value); entro = true; soltarEnlace(); await trasEntrar();
+  } catch (x) {
+    if (entro) { nube.salir(); cerrar(); pintar(true); avisar('No se pudo completar la conexión. Probá entrar de nuevo.'); return; }
+    if (creada) { cerrar(); pintar(true); avisar(f.id === 'f-alta' ? 'Tu cuenta ya está creada. Tocá Entrar.' : 'Contraseña guardada. Tocá Entrar.'); return; }
+    err.textContent = porque(x); b.disabled = false; b.lastChild.textContent = texto;
   }
 });
 document.addEventListener('focusin', e => { if (e.target.matches('.rueda input')) e.target.select(); });
@@ -413,6 +491,7 @@ document.addEventListener('input', e => { if (e.target.dataset.k) { leerCampos()
 document.addEventListener('change', async e => {
   const c = e.target.dataset.c;
   if (c === 'grafico') { ejGrafico = e.target.value; pintar(); $('#ej').focus(); }
+  if (c === 'ver-clave') e.target.form.clave.type = e.target.checked ? 'text' : 'password';
   if (c === 'importar') {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
     try { const d = JSON.parse(await f.text()); if (!valido(d)) throw 0; porImportar = d; abrir(`<h2>¿Recuperar esta copia?</h2><p class="suave">Tiene ${d.sesiones.length} entrenamientos guardados. Reemplaza los datos (${db.sesiones.length} entrenamientos) que hay ahora en este dispositivo.${nube.cuenta() ? ' Los entrenamientos de tu cuenta que no estén en la copia se vuelven a sumar.' : ''}</p><div class="pila" style="margin-top:18px"><button class="boton principal" data-a="importar-si">Recuperar copia</button><button class="boton" data-a="cerrar">Cancelar</button></div>`); }
@@ -423,7 +502,8 @@ document.addEventListener('change', async e => {
 document.body.insertAdjacentHTML('afterbegin', DEFS);
 if (db.activa) vista = 'sesion';
 pintar();
-sincronizar();
+sincronizar().then(() => { if (vista === 'ajustes' && !hoja.open) pintar(); });
+enlaceConSesion();
 if (danado) avisar('No se pudieron leer tus datos guardados. Recuperá una copia desde Ajustes.');
 
 if ('serviceWorker' in navigator) {
